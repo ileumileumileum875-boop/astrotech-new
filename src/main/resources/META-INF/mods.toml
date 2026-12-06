@@ -1,0 +1,30 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="astrotech"
+version="1.0.0"
+displayName="Astro Tech: Anti-Gravity Suit"
+description="Astro Detainer spinning core and circular anti-gravity wheel with Alt warp-step flight and custom plasma particles."
+
+[[dependencies.astrotech]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.astrotech]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.21)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.astrotech]]
+    modId="geckolib"
+    mandatory=true
+    versionRange="[4.4.9,)"
+    ordering="AFTER"
+    side="BOTH"

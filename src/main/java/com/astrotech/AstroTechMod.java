@@ -1,0 +1,36 @@
+package com.astrotech;
+
+import com.astrotech.init.ModItems;
+import com.astrotech.init.ModParticles;
+import com.astrotech.network.ModNetwork;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
+import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import software.bernie.geckolib.GeckoLib;
+
+@Mod(AstroTechMod.MODID)
+public class AstroTechMod {
+    public static final String MODID = "astrotech";
+
+    public AstroTechMod() {
+        GeckoLib.initialize();
+        IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
+
+        ModItems.ITEMS.register(modEventBus);
+        ModParticles.PARTICLE_TYPES.register(modEventBus);
+        ModNetwork.register();
+
+        modEventBus.addListener(this::addCreative);
+
+        MinecraftForge.EVENT_BUS.register(this);
+    }
+
+    private void addCreative(BuildCreativeModeTabContentsEvent event) {
+        if (event.getTabKey() == CreativeModeTabs.COMBAT) {
+            event.accept(ModItems.ASTRO_CHESTPLATE);
+        }
+    }
+}

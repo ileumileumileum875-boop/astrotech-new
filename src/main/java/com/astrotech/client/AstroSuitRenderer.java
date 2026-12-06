@@ -34,7 +34,6 @@ public class AstroSuitRenderer extends GeoArmorRenderer<AstroSuitItem> {
         float ticks = (System.currentTimeMillis() % 1000000L) / 50.0F;
 
         if ("front_core_spinner".equals(name)) {
-            // Fast base spin (0.38) -> Ultra-fast spin in Acceleration Mode (1.35)
             float speed = accelMode ? 1.35F : 0.38F;
             float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
             bone.setRotZ(angle);
@@ -43,7 +42,6 @@ public class AstroSuitRenderer extends GeoArmorRenderer<AstroSuitItem> {
             float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
             bone.setRotZ(-angle);
         } else if ("back_energy_vortex".equals(name)) {
-            // Counter-rotating & pulsing orange plasma energy inside the wheel!
             float speed = accelMode ? 2.10F : 0.62F;
             float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
             bone.setRotZ(angle);

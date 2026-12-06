@@ -60,7 +60,6 @@ public class ClientEvents {
                 spaceDown = mc.options.keyJump.isDown();
             }
 
-            // Rising-edge detection: pressing Alt toggles Acceleration Mode ON / OFF like a switch!
             if (altCurrentlyDown && !prevAltPressed) {
                 accelMode = !accelMode;
                 if (accelMode) {

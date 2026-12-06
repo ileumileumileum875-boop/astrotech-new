@@ -38,24 +38,25 @@ public class AstroFlightHandler {
             }
             player.fallDistance = 0.0F;
 
-            boolean boosting = player.getPersistentData().getBoolean("astrotech_boost");
+            boolean accelMode = player.getPersistentData().getBoolean("astrotech_boost");
 
             if (player.getAbilities().flying) {
-                if (boosting) {
-                    applyStaccatoWarpFlight(player);
+                if (accelMode) {
+                    applyWarpAccelerationFlight(player);
                     if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                        spawnCustomParticles(serverLevel, player, true);
+                        spawnLaserAndSparkParticles(serverLevel, player, true);
                     }
                 } else {
                     if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                        if (player.tickCount % 3 == 0) {
-                            spawnCustomParticles(serverLevel, player, false);
+                        if (player.tickCount % 2 == 0) {
+                            spawnLaserAndSparkParticles(serverLevel, player, false);
                         }
                     }
                 }
-            } else if (boosting) {
+            } else if (accelMode) {
+                // Even while standing/walking, Acceleration Mode generates intense orange laser sparks!
                 if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                    spawnCustomParticles(serverLevel, player, true);
+                    spawnLaserAndSparkParticles(serverLevel, player, true);
                 }
             }
         } else {
@@ -70,23 +71,67 @@ public class AstroFlightHandler {
         }
     }
 
-    public static void applyStaccatoWarpFlight(Player player) {
-        int cycle = player.tickCount % 4;
+    public static void applyWarpAccelerationFlight(Player player) {
+        float forwardInput = player.zza;
+        float strafeInput = player.xxa;
+        boolean ascending = player.getPersistentData().getBoolean("astrotech_up");
+        boolean descending = player.isShiftKeyDown();
+
+        boolean hasInput = Math.abs(forwardInput) > 0.05F
+                || Math.abs(strafeInput) > 0.05F
+                || ascending
+                || descending;
+
+        if (!hasInput) {
+            // Instant dead stop: completely eliminates vanilla creative flight sliding!
+            if (player.getDeltaMovement().lengthSqr() > 1.0E-5) {
+                player.setDeltaMovement(Vec3.ZERO);
+                player.hurtMarked = true;
+            }
+            return;
+        }
+
+        // High-speed staccato warp-step bursts (teleport-like snappy movement)
+        int cycle = player.tickCount % 3;
         if (cycle == 0) {
             Vec3 look = player.getLookAngle().normalize();
-            if (player.zza < -0.05F) {
-                look = look.scale(-0.7);
+            Vec3 horizForward = new Vec3(look.x, 0, look.z);
+            if (horizForward.lengthSqr() < 1.0E-4) {
+                horizForward = new Vec3(0, 0, 1);
+            } else {
+                horizForward = horizForward.normalize();
             }
-            Vec3 burstVel = new Vec3(look.x * 1.75, look.y * 1.50, look.z * 1.75);
-            player.setDeltaMovement(burstVel);
-            player.hurtMarked = true;
+            Vec3 left = new Vec3(horizForward.z, 0, -horizForward.x);
+
+            Vec3 moveDir = Vec3.ZERO;
+            if (Math.abs(forwardInput) > 0.05F) {
+                // Moving forward follows full 3D look angle (including pitch up/down)
+                moveDir = moveDir.add(look.scale(Math.signum(forwardInput)));
+            }
+            if (Math.abs(strafeInput) > 0.05F) {
+                moveDir = moveDir.add(left.scale(Math.signum(strafeInput)));
+            }
+            if (ascending) {
+                moveDir = moveDir.add(0, 1.0, 0);
+            }
+            if (descending) {
+                moveDir = moveDir.add(0, -1.0, 0);
+            }
+
+            if (moveDir.lengthSqr() > 1.0E-4) {
+                moveDir = moveDir.normalize();
+                // High speed burst (3.1 blocks/tick peak)
+                player.setDeltaMovement(moveDir.scale(3.1));
+                player.hurtMarked = true;
+            }
         } else {
-            Vec3 current = player.getDeltaMovement();
-            player.setDeltaMovement(current.scale(0.25));
+            // Hard brake between bursts -> crisp, stutter-step teleport feel with zero drift
+            player.setDeltaMovement(Vec3.ZERO);
+            player.hurtMarked = true;
         }
     }
 
-    private static void spawnCustomParticles(ServerLevel level, Player player, boolean intense) {
+    private static void spawnLaserAndSparkParticles(ServerLevel level, Player player, boolean intense) {
         try {
             ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
                     ? ModParticles.ASTRO_SPARK.get()
@@ -106,30 +151,48 @@ public class AstroFlightHandler {
             Vec3 corePos = new Vec3(player.getX(), chestY, player.getZ()).add(forward.scale(0.45));
             Vec3 backPos = new Vec3(player.getX(), chestY + 0.05, player.getZ()).subtract(forward.scale(0.42));
 
-            int coreCount = intense ? 6 : 1;
+            // 1. Front Core Particles
+            int coreCount = intense ? 8 : 2;
             for (int i = 0; i < coreCount; i++) {
                 double angle = rand.nextDouble() * Math.PI * 2.0;
-                double radius = intense ? 0.28 : 0.14;
+                double radius = intense ? 0.32 : 0.16;
                 Vec3 offset = right.scale(Math.cos(angle) * radius).add(0, Math.sin(angle) * radius, 0);
                 Vec3 p = corePos.add(offset);
                 level.sendParticles(spark,
                         p.x, p.y, p.z, 1,
-                        forward.x * 0.12, (rand.nextDouble() - 0.5) * 0.08, forward.z * 0.12,
-                        intense ? 0.08 : 0.02);
+                        forward.x * 0.16, (rand.nextDouble() - 0.5) * 0.12, forward.z * 0.16,
+                        intense ? 0.10 : 0.03);
             }
 
-            int wheelCount = intense ? 14 : 2;
+            // 2. Back Anti-Gravity Wheel Particles + Radial Orange Laser Beams in Acceleration Mode
+            int wheelCount = intense ? 24 : 4;
             for (int i = 0; i < wheelCount; i++) {
                 double angle = rand.nextDouble() * Math.PI * 2.0;
-                double radius = intense ? (0.45 + rand.nextDouble() * 0.65) : (0.55 + rand.nextDouble() * 0.35);
-                Vec3 offset = right.scale(Math.cos(angle) * radius).add(0, Math.sin(angle) * radius, 0);
-                Vec3 p = backPos.add(offset);
+                double radius = intense ? (0.35 + rand.nextDouble() * 0.75) : (0.50 + rand.nextDouble() * 0.40);
+                Vec3 radialDir = right.scale(Math.cos(angle)).add(0, Math.sin(angle), 0);
+                Vec3 p = backPos.add(radialDir.scale(radius));
+
                 level.sendParticles(spark,
                         p.x, p.y, p.z, 1,
-                        -forward.x * (intense ? 0.25 : 0.05),
-                        (rand.nextDouble() - 0.5) * 0.12,
-                        -forward.z * (intense ? 0.25 : 0.05),
-                        intense ? 0.12 : 0.02);
+                        radialDir.x * (intense ? 0.35 : 0.06) - forward.x * 0.15,
+                        radialDir.y * (intense ? 0.35 : 0.06),
+                        radialDir.z * (intense ? 0.35 : 0.06) - forward.z * 0.15,
+                        intense ? 0.15 : 0.03);
+            }
+
+            // 3. Laser Streaks radiating outward from the wheel when Acceleration Mode is ON
+            if (intense) {
+                for (int beam = 0; beam < 4; beam++) {
+                    double bAngle = rand.nextDouble() * Math.PI * 2.0;
+                    Vec3 bDir = right.scale(Math.cos(bAngle)).add(0, Math.sin(bAngle), 0);
+                    for (int step = 1; step <= 4; step++) {
+                        Vec3 lp = backPos.add(bDir.scale(0.35 + step * 0.22));
+                        level.sendParticles(spark, lp.x, lp.y, lp.z, 1, 0, 0, 0, 0.01);
+                        if (step % 2 == 0) {
+                            level.sendParticles(ParticleTypes.FLAME, lp.x, lp.y, lp.z, 1, 0, 0, 0, 0.01);
+                        }
+                    }
+                }
             }
         } catch (Throwable ignored) {
         }

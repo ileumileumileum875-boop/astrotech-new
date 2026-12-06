@@ -6,7 +6,7 @@ license="MIT"
 modId="astrotech"
 version="1.0.0"
 displayName="Astro Tech: Anti-Gravity Suit"
-description="Astro Detainer spinning core and circular anti-gravity wheel with Alt warp-step flight and custom plasma particles."
+description="Astro Detainer spinning core and plasma-filled circular anti-gravity wheel with Alt toggle acceleration mode."
 
 [[dependencies.astrotech]]
     modId="forge"

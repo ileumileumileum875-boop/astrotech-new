@@ -22,20 +22,37 @@ public class AstroSuitRenderer extends GeoArmorRenderer<AstroSuitItem> {
                                   float partialTick, int packedLight, int packedOverlay,
                                   float red, float green, float blue, float alpha) {
         String name = bone.getName();
-        if ("front_core_spinner".equals(name) || "back_antigrav_wheel".equals(name)) {
-            Entity entity = this.getCurrentEntity();
-            if (entity == null) {
-                entity = Minecraft.getInstance().player;
-            }
-            boolean boosting = false;
-            if (entity instanceof Player player) {
-                boosting = player.getPersistentData().getBoolean("astrotech_boost");
-            }
-            float ticks = (System.currentTimeMillis() % 1000000L) / 50.0F;
-            float speed = boosting ? 0.55F : 0.11F;
-            float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
-            bone.setRotZ("front_core_spinner".equals(name) ? angle : -angle);
+        Entity entity = this.getCurrentEntity();
+        if (entity == null) {
+            entity = Minecraft.getInstance().player;
         }
+        boolean accelMode = false;
+        if (entity instanceof Player player) {
+            accelMode = player.getPersistentData().getBoolean("astrotech_boost");
+        }
+
+        float ticks = (System.currentTimeMillis() % 1000000L) / 50.0F;
+
+        if ("front_core_spinner".equals(name)) {
+            // Fast base spin (0.38) -> Ultra-fast spin in Acceleration Mode (1.35)
+            float speed = accelMode ? 1.35F : 0.38F;
+            float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
+            bone.setRotZ(angle);
+        } else if ("back_antigrav_wheel".equals(name)) {
+            float speed = accelMode ? 1.25F : 0.35F;
+            float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
+            bone.setRotZ(-angle);
+        } else if ("back_energy_vortex".equals(name)) {
+            // Counter-rotating & pulsing orange plasma energy inside the wheel!
+            float speed = accelMode ? 2.10F : 0.62F;
+            float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
+            bone.setRotZ(angle);
+            float pulseFreq = accelMode ? 0.55F : 0.22F;
+            float pulseScale = 1.0F + (float) Math.sin(ticks * pulseFreq) * (accelMode ? 0.08F : 0.04F);
+            bone.setScaleX(pulseScale);
+            bone.setScaleY(pulseScale);
+        }
+
         super.renderRecursively(poseStack, animatable, bone, renderType, bufferSource, buffer, isReRender,
                 partialTick, packedLight, packedOverlay, red, green, blue, alpha);
     }

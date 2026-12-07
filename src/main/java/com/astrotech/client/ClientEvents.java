@@ -105,15 +105,16 @@ public class ClientEvents {
                 }
             }
 
-            // Anti-gravity device particles ONLY spawn when airborne/flying in mid-air!
-            if (player.getAbilities().flying) {
-                spawnAirborneWheelParticles(level, player, accelMode);
+            // Spawn anti-gravity wheel particles when flying in mid-air OR when standing with Alt Acceleration Mode ON.
+            // When standing on the ground with Alt OFF, no wheel particles spawn.
+            if (player.getAbilities().flying || accelMode) {
+                spawnActiveWheelParticles(level, player, accelMode);
             } else {
                 prevWheelCenter = null;
             }
         }
 
-        private static void spawnAirborneWheelParticles(ClientLevel level, Player player, boolean accelMode) {
+        private static void spawnActiveWheelParticles(ClientLevel level, Player player, boolean accelMode) {
             try {
                 Vec3 wheelCenter = AstroFlightHandler.getExactWheelDiscCenter(player);
                 float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
@@ -121,13 +122,12 @@ public class ClientEvents {
                 Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
                 RandomSource rand = player.getRandom();
 
-                // 1) Dead-center shorter streak particle on the anti-gravity disc (zero parallax offset!)
+                // 1) Dead-center short streak particle on the anti-gravity disc + trail line when moving
                 if (ModParticles.ASTRO_STREAK.isPresent()) {
                     level.addParticle(ModParticles.ASTRO_STREAK.get(),
                             wheelCenter.x, wheelCenter.y, wheelCenter.z,
                             0.0, 0.0, 0.0);
 
-                    // Continuous trail line extending directly from the exact center of the disc when moving
                     if (prevWheelCenter != null) {
                         double dist = wheelCenter.distanceTo(prevWheelCenter);
                         if (dist > 0.025 && dist < 8.0) {
@@ -143,26 +143,21 @@ public class ClientEvents {
                     }
                 }
 
-                // 2) Astro Duchess-style orbiting plasma particles revolving around the spinning anti-gravity disc
+                // 2) Orbiting Curved Arc Ribbon Trails around the anti-gravity disc
                 if (ModParticles.ASTRO_ORBIT.isPresent()) {
-                    int spawnCount = accelMode ? 3 : 1;
-                    if (accelMode || player.tickCount % 2 == 0) {
-                        for (int i = 0; i < spawnCount; i++) {
-                            double initAngle = rand.nextDouble() * Math.PI * 2.0;
-                            // Orbit within the glowing orange energy band & outer rim (0.30 to 0.72 blocks radius)
-                            double radius = 0.30 + rand.nextDouble() * 0.42;
-                            // Slight front/back depth offset around the disc plane (-0.04 to +0.06 blocks)
-                            double depthOffset = (rand.nextDouble() - 0.4) * 0.10;
+                    int interval = accelMode ? 3 : 6;
+                    if (player.tickCount % interval == 0) {
+                        double initAngle = rand.nextDouble() * Math.PI * 2.0;
+                        double radius = 0.26 + rand.nextDouble() * 0.46;
+                        double depthOffset = (rand.nextBoolean() ? 0.045 : -0.035);
 
-                            Vec3 radial = right.scale(Math.cos(initAngle) * radius)
-                                    .add(0.0, Math.sin(initAngle) * radius, 0.0);
-                            Vec3 spawnPos = wheelCenter.add(radial).subtract(forward.scale(depthOffset));
+                        Vec3 radial = right.scale(Math.cos(initAngle) * radius)
+                                .add(0.0, Math.sin(initAngle) * radius, 0.0);
+                        Vec3 spawnPos = wheelCenter.add(radial).subtract(forward.scale(depthOffset));
 
-                            // Pass (initAngle, radius, depthOffset) in velocity channels for AstroOrbitParticle
-                            level.addParticle(ModParticles.ASTRO_ORBIT.get(),
-                                    spawnPos.x, spawnPos.y, spawnPos.z,
-                                    initAngle, radius, depthOffset);
-                        }
+                        level.addParticle(ModParticles.ASTRO_ORBIT.get(),
+                                spawnPos.x, spawnPos.y, spawnPos.z,
+                                initAngle, radius, depthOffset);
                     }
                 }
 

@@ -35,6 +35,7 @@ public class AstroFlightHandler {
     public static final double WARP_ACCEL_SPEED = 3.45;
     public static final double WARP_CTRL_OVERDRIVE_SPEED = 4.65;
 
+    public static final double WARP_LANDING_MIN_DROP_BLOCKS = 15.0;
     public static final double WARP_SHOCKWAVE_RADIUS = 7.5;
     public static final float WARP_SHOCKWAVE_DAMAGE = 28.0F;
     public static final int WARP_SHOCKWAVE_COOLDOWN_TICKS = 14;
@@ -113,6 +114,7 @@ public class AstroFlightHandler {
                 player.getPersistentData().putBoolean("astrotech_has_wish", false);
                 player.getPersistentData().putBoolean("astrotech_was_moving", false);
                 player.getPersistentData().putBoolean("astrotech_was_airborne", false);
+                player.getPersistentData().putBoolean("astrotech_had_boost_airborne", false);
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
                 DETAINER_RAM_COOLDOWNS.remove(player.getUUID());
@@ -196,9 +198,7 @@ public class AstroFlightHandler {
             }
         }
 
-        // If Alt+Ctrl afterburner launch was triggered with NO directional key pressed, propel along stored jetDir
         boolean autoJetPropel = accelMode && ctrlSprint && jetLaunchTicks > 0 && !hasDirectionalInput;
-
         double curSpeed = data.getDouble("astrotech_cur_speed");
 
         if (!hasDirectionalInput && !autoJetPropel) {
@@ -254,11 +254,6 @@ public class AstroFlightHandler {
         }
     }
 
-    /**
-     * Detainer Astro Toilet Hyperspace Ram (Skibidi Toilet 72 Part 2):
-     * Swept collision check while flying in Alt + Ctrl overdrive mode.
-     * Damages mobs along the flight path, launches them violently, and plays the heavy hyperspace ram sound.
-     */
     private static void handleDetainerWarpRam(ServerLevel level, Player player, Vec3 velocity) {
         long gameTime = level.getGameTime();
         Map<UUID, Long> cooldowns = DETAINER_RAM_COOLDOWNS.computeIfAbsent(player.getUUID(), id -> new HashMap<>());
@@ -320,11 +315,6 @@ public class AstroFlightHandler {
         }
     }
 
-    /**
-     * Multi-layered sound replicating Detainer Astro Toilet's hyperspace ram impacts
-     * against G-Toilet in Skibidi Toilet 72 (Part 2):
-     * Sub-bass warp boom + heavy metallic armor slam + high-pressure energy discharge.
-     */
     private static void playDetainerWarpRamSound(ServerLevel level, Vec3 pos) {
         level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 2.0F, 0.55F);
         level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 1.40F, 0.52F);
@@ -333,21 +323,49 @@ public class AstroFlightHandler {
         level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.TRIDENT_THUNDER, SoundSource.PLAYERS, 1.30F, 0.65F);
     }
 
+    /**
+     * Triggers the landing shockwave ONLY when descending at least 15.0 blocks from peak airborne altitude
+     * while Alt Acceleration Mode is active (ignores normal jumps, walking off ledges, or < 15-block drops).
+     */
     private static void checkLandingShockwave(ServerLevel level, Player player, boolean accelMode) {
-        int lastWaveTick = player.getPersistentData().getInt("astrotech_last_wave_tick");
+        var data = player.getPersistentData();
+        int lastWaveTick = data.getInt("astrotech_last_wave_tick");
         boolean onCooldown = (player.tickCount - lastWaveTick) < WARP_SHOCKWAVE_COOLDOWN_TICKS;
 
         boolean onGroundNow = player.onGround();
-        boolean wasAirborne = player.getPersistentData().getBoolean("astrotech_was_airborne");
+        boolean wasAirborne = data.getBoolean("astrotech_was_airborne");
+        double currentY = player.getY();
 
         if (!onGroundNow) {
-            player.getPersistentData().putBoolean("astrotech_was_airborne", true);
+            if (!wasAirborne) {
+                data.putBoolean("astrotech_was_airborne", true);
+                data.putDouble("astrotech_peak_y", currentY);
+                data.putBoolean("astrotech_had_boost_airborne", accelMode);
+            } else {
+                double peakY = data.getDouble("astrotech_peak_y");
+                if (currentY > peakY) {
+                    data.putDouble("astrotech_peak_y", currentY);
+                }
+                if (accelMode) {
+                    data.putBoolean("astrotech_had_boost_airborne", true);
+                }
+            }
         } else {
             if (wasAirborne) {
-                player.getPersistentData().putBoolean("astrotech_was_airborne", false);
-                if (accelMode && !onCooldown) {
-                    detonateWarpShockwave(level, player, player.getX(), player.getY() + 0.08, player.getZ());
+                double peakY = data.getDouble("astrotech_peak_y");
+                double dropBlocks = peakY - currentY;
+                boolean hadBoostAirborne = data.getBoolean("astrotech_had_boost_airborne");
+
+                data.putBoolean("astrotech_was_airborne", false);
+                data.putBoolean("astrotech_had_boost_airborne", false);
+                data.putDouble("astrotech_peak_y", currentY);
+
+                if (accelMode && hadBoostAirborne && dropBlocks >= WARP_LANDING_MIN_DROP_BLOCKS && !onCooldown) {
+                    detonateWarpShockwave(level, player, player.getX(), currentY + 0.08, player.getZ());
                 }
+            } else {
+                data.putDouble("astrotech_peak_y", currentY);
+                data.putBoolean("astrotech_had_boost_airborne", false);
             }
         }
     }

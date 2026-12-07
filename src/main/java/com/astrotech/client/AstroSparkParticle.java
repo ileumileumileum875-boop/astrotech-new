@@ -67,10 +67,12 @@ public class AstroSparkParticle extends TextureSheetParticle {
 
     @OnlyIn(Dist.CLIENT)
     public static class Provider implements ParticleProvider<SimpleParticleType> {
+        public static SpriteSet SHARED_SPRITES;
         private final SpriteSet sprites;
 
         public Provider(SpriteSet sprites) {
             this.sprites = sprites;
+            SHARED_SPRITES = sprites;
         }
 
         @Override

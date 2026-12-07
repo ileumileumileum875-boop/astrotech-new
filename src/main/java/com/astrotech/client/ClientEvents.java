@@ -443,18 +443,37 @@ public class ClientEvents {
         private static void spawnDeadCenterCoreParticles(ClientLevel level, Player player, boolean accelMode) {
             try {
                 if (!ModParticles.ASTRO_SPARK.isPresent()) return;
-                Vec3 exactCore = AstroFlightHandler.getExactCoreCenter(player, 1.0F);
+                Minecraft mc = Minecraft.getInstance();
                 RandomSource rand = player.getRandom();
                 int count = accelMode ? 3 : 1;
-                for (int i = 0; i < count; i++) {
-                    double ox = (rand.nextDouble() - 0.5) * 0.064;
-                    double oy = (rand.nextDouble() - 0.5) * 0.064;
-                    double oz = (rand.nextDouble() - 0.5) * 0.064;
-                    level.addParticle(ModParticles.ASTRO_SPARK.get(),
-                            exactCore.x + ox, exactCore.y + oy, exactCore.z + oz,
-                            (rand.nextDouble() - 0.5) * 0.006,
-                            (rand.nextDouble() - 0.5) * 0.006,
-                            (rand.nextDouble() - 0.5) * 0.006);
+
+                if (AstroSparkParticle.Provider.SHARED_SPRITES != null && mc.particleEngine != null) {
+                    for (int i = 0; i < count; i++) {
+                        double initAngle = rand.nextDouble() * Math.PI * 2.0;
+                        // Spawn around the outer rim / vicinity of the core (0.145 .. 0.245 blocks), leaving the center clear
+                        double initRadius = 0.145 + rand.nextDouble() * 0.100;
+                        double axialOffset = (rand.nextDouble() - 0.5) * 0.070;
+                        mc.particleEngine.add(new AstroCoreFlowParticle(
+                                level, player, initAngle, initRadius, axialOffset,
+                                accelMode, AstroSparkParticle.Provider.SHARED_SPRITES
+                        ));
+                    }
+                } else {
+                    Vec3 exactCore = AstroFlightHandler.getExactCoreCenter(player, 1.0F);
+                    float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
+                    Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
+                    Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
+                    for (int i = 0; i < count; i++) {
+                        double ang = rand.nextDouble() * Math.PI * 2.0;
+                        double rad = 0.15 + rand.nextDouble() * 0.10;
+                        Vec3 offset = right.scale(Math.cos(ang) * rad).add(0.0, Math.sin(ang) * rad, 0.0);
+                        Vec3 p = exactCore.add(offset);
+                        level.addParticle(ModParticles.ASTRO_SPARK.get(),
+                                p.x, p.y, p.z,
+                                (rand.nextDouble() - 0.5) * 0.015,
+                                (rand.nextDouble() - 0.5) * 0.015,
+                                (rand.nextDouble() - 0.5) * 0.015);
+                    }
                 }
             } catch (Throwable ignored) {
             }

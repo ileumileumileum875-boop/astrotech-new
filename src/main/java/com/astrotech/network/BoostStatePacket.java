@@ -57,8 +57,14 @@ public class BoostStatePacket {
                 var data = player.getPersistentData();
                 boolean overheated = AstroFlightHandler.isCoreOverheated(player);
                 float energy = AstroFlightHandler.getCoreEnergy(player);
+                boolean wasBoosting = data.getBoolean("astrotech_boost");
 
-                boolean allowedBoost = msg.boosting && !overheated && energy > 0.5F;
+                if (!overheated && wasBoosting && !msg.boosting && energy <= 0.25F) {
+                    AstroFlightHandler.triggerCoreOverheat(player);
+                    return;
+                }
+
+                boolean allowedBoost = msg.boosting && !overheated && energy > 0.05F;
                 data.putBoolean("astrotech_boost", allowedBoost);
                 data.putBoolean("astrotech_ctrl", msg.ctrlSprinting);
                 data.putBoolean("astrotech_has_wish", msg.hasWish);

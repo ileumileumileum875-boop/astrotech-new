@@ -50,10 +50,11 @@ public class ClientEvents {
 
     @Mod.EventBusSubscriber(modid = AstroTechMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
     public static class ForgeBusEvents {
+        private static boolean userWantsBoost = false;
         private static boolean accelMode = false;
         private static boolean prevAltPressed = false;
         private static boolean prevCtrlPressed = false;
-        private static boolean lastSyncedBoostState = false;
+        private static boolean lastSyncedBoostIntent = false;
         private static boolean lastSyncedCtrlState = false;
         private static boolean lastSyncedHasWish = false;
         private static Vec3 lastSyncedWishDir = Vec3.ZERO;
@@ -61,6 +62,7 @@ public class ClientEvents {
         private static float clientCoreEnergy = AstroFlightHandler.CORE_MAX_ENERGY;
         private static int clientOverheatTicks = 0;
         private static int clientHitAlertTicks = 0;
+        private static int localOverheatStartTick = -100;
 
         private static float currentWarpFovBonus = 0.0F;
         private static float currentCameraRoll = 0.0F;
@@ -87,20 +89,40 @@ public class ClientEvents {
             return clientHitAlertTicks > 0;
         }
 
+        private static void enterLocalOverheat(Player player) {
+            clientCoreEnergy = 0.0F;
+            clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
+            userWantsBoost = false;
+            accelMode = false;
+            if (player != null) {
+                localOverheatStartTick = player.tickCount;
+                player.getPersistentData().putBoolean("astrotech_boost", false);
+                player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
+            }
+        }
+
         public static void applyServerCoreState(float energy, int overheatTicks, int hitAlertTicks, boolean forceDisableBoost) {
+            Minecraft mc = Minecraft.getInstance();
+            Player player = mc.player;
+
+            clientHitAlertTicks = Math.max(0, hitAlertTicks);
+
+            // Ignore stale non-overheat packets that were already in flight right when client entered overheat
+            if (overheatTicks <= 0 && !forceDisableBoost && clientOverheatTicks > 0
+                    && player != null && (player.tickCount - localOverheatStartTick) < 10) {
+                return;
+            }
+
             clientCoreEnergy = Mth.clamp(energy, 0.0F, AstroFlightHandler.CORE_MAX_ENERGY);
             clientOverheatTicks = Math.max(0, overheatTicks);
-            clientHitAlertTicks = Math.max(0, hitAlertTicks);
 
             if (clientOverheatTicks > 0) {
                 clientCoreEnergy = 0.0F;
+                localOverheatStartTick = -100;
             } else if (clientCoreEnergy <= 0.05F) {
-                clientCoreEnergy = 0.0F;
-                clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
+                enterLocalOverheat(player);
             }
 
-            Minecraft mc = Minecraft.getInstance();
-            Player player = mc.player;
             if (player != null) {
                 var data = player.getPersistentData();
                 data.putBoolean("astrotech_core_init", true);
@@ -109,7 +131,9 @@ public class ClientEvents {
             }
 
             if (forceDisableBoost || clientOverheatTicks > 0 || clientCoreEnergy <= 0.05F) {
+                userWantsBoost = false;
                 accelMode = false;
+                lastSyncedBoostIntent = false;
                 if (player != null) {
                     player.getPersistentData().putBoolean("astrotech_boost", false);
                     player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
@@ -283,6 +307,7 @@ public class ClientEvents {
 
             boolean wearing = AstroFlightHandler.isWearingSuit(player);
             if (!wearing) {
+                userWantsBoost = false;
                 accelMode = false;
                 prevAltPressed = false;
                 prevCtrlPressed = false;
@@ -304,21 +329,17 @@ public class ClientEvents {
             if (clientOverheatTicks > 0) {
                 clientOverheatTicks = Math.max(0, clientOverheatTicks - 1);
                 clientCoreEnergy = 0.0F;
+                userWantsBoost = false;
                 accelMode = false;
             } else if (clientCoreEnergy <= 0.05F) {
-                // Reaching 0% immediately locks into 7.5s Overheat instead of recharging
-                clientCoreEnergy = 0.0F;
-                clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
-                accelMode = false;
+                enterLocalOverheat(player);
             } else if (accelMode) {
                 float drain = (player.getAbilities().flying && player.getPersistentData().getBoolean("astrotech_was_moving"))
                         ? AstroFlightHandler.DRAIN_WARP_MOVING_PER_TICK
                         : AstroFlightHandler.DRAIN_WARP_HOVER_PER_TICK;
                 clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - drain);
                 if (clientCoreEnergy <= 0.05F) {
-                    clientCoreEnergy = 0.0F;
-                    accelMode = false;
-                    clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
+                    enterLocalOverheat(player);
                 }
             } else if (clientCoreEnergy < AstroFlightHandler.CORE_MAX_ENERGY) {
                 clientCoreEnergy = Math.min(AstroFlightHandler.CORE_MAX_ENERGY,
@@ -349,14 +370,17 @@ public class ClientEvents {
 
             if (altJustPressed) {
                 if (clientOverheatTicks > 0) {
+                    userWantsBoost = false;
                     accelMode = false;
                     player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.65F);
-                } else if (!accelMode && clientCoreEnergy < 5.0F) {
+                } else if (!userWantsBoost && clientCoreEnergy < 5.0F) {
+                    userWantsBoost = false;
                     accelMode = false;
                     player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.75F);
                 } else {
-                    accelMode = !accelMode;
-                    if (accelMode) {
+                    userWantsBoost = !userWantsBoost;
+                    accelMode = userWantsBoost;
+                    if (userWantsBoost) {
                         player.playSound(SoundEvents.BEACON_ACTIVATE, 0.75F, 1.65F);
                     } else {
                         player.playSound(SoundEvents.BEACON_DEACTIVATE, 0.75F, 1.20F);
@@ -364,8 +388,10 @@ public class ClientEvents {
                 }
             }
 
-            if (clientOverheatTicks > 0) {
+            if (clientOverheatTicks > 0 || clientCoreEnergy <= 0.05F) {
                 accelMode = false;
+            } else {
+                accelMode = userWantsBoost;
             }
 
             pData.putBoolean("astrotech_boost", accelMode);
@@ -388,11 +414,7 @@ public class ClientEvents {
                         clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - AstroFlightHandler.COST_JET_BURST);
                         pData.putFloat("astrotech_core_energy", clientCoreEnergy);
                         if (clientCoreEnergy <= 0.05F) {
-                            clientCoreEnergy = 0.0F;
-                            clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
-                            accelMode = false;
-                            pData.putBoolean("astrotech_boost", false);
-                            pData.putInt("astrotech_core_overheat", clientOverheatTicks);
+                            enterLocalOverheat(player);
                         }
                     } else {
                         player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.70F);
@@ -416,15 +438,16 @@ public class ClientEvents {
             boolean wishChanged = (hasWish != lastSyncedHasWish)
                     || (hasWish && wishDir.distanceToSqr(lastSyncedWishDir) > 0.005);
 
-            if (triggerJetBurstNow || accelMode != lastSyncedBoostState || ctrlCurrentlyDown != lastSyncedCtrlState || wishChanged) {
+            // Sync `userWantsBoost` (NOT local-depletion-zeroed `accelMode`) so the server also drains to 0% and triggers Overheat!
+            if (triggerJetBurstNow || userWantsBoost != lastSyncedBoostIntent || ctrlCurrentlyDown != lastSyncedCtrlState || wishChanged) {
                 if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-                    lastSyncedBoostState = accelMode;
+                    lastSyncedBoostIntent = userWantsBoost;
                     lastSyncedCtrlState = ctrlCurrentlyDown;
                     lastSyncedHasWish = hasWish;
                     lastSyncedWishDir = wishDir;
                     try {
                         ModNetwork.CHANNEL.sendToServer(new BoostStatePacket(
-                                accelMode,
+                                userWantsBoost,
                                 ctrlCurrentlyDown,
                                 triggerJetBurstNow,
                                 hasWish,

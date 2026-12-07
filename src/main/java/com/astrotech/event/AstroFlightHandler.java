@@ -3,36 +3,34 @@ package com.astrotech.event;
 import com.astrotech.AstroTechMod;
 import com.astrotech.init.ModItems;
 import com.astrotech.init.ModParticles;
+import com.astrotech.network.ModNetwork;
+import com.astrotech.network.WarpShockwavePacket;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.network.PacketDistributor;
 
 import java.util.List;
-import java.util.Optional;
 
 @Mod.EventBusSubscriber(modid = AstroTechMod.MODID)
 public class AstroFlightHandler {
 
-    // 500 HP Warden / (5.0 sec * 20 ticks/sec) = 5.0 damage per tick (100 DPS)
-    public static final float CLAW_LASER_DAMAGE_PER_TICK = 5.0F;
-    public static final double CLAW_LASER_RANGE = 64.0;
+    public static final double WARP_SHOCKWAVE_RADIUS = 7.5;
+    public static final float WARP_SHOCKWAVE_DAMAGE = 28.0F;
+    public static final int WARP_SHOCKWAVE_COOLDOWN_TICKS = 12;
 
     public static boolean isWearingSuit(Player player) {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
@@ -46,112 +44,19 @@ public class AstroFlightHandler {
         return new Vec3(player.getX(), player.getY() + yOffset, player.getZ()).subtract(forward.scale(backDist));
     }
 
-    public static Vec3 getCoreCenterPos(Player player) {
-        float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
-        Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
-        double yOffset = player.isCrouching() ? 0.98 : 1.175;
-        return new Vec3(player.getX(), player.getY() + yOffset, player.getZ()).add(forward.scale(0.26));
-    }
-
     /**
-     * Exact world-space emitter center of the Right (side = -1) or Left (side = +1) Detainer Claw Head.
-     * Matches right_detainer_arm / left_detainer_arm pivot & rotation in AstroSuitModel.
+     * Exact interpolated dead-center of the G-Man 3.0 chest core in world space.
+     * In astro_suit.geo.json, front_core_spinner center is [0, 18.8, -4.15] -> Y + 1.175, forward + 0.259 blocks.
      */
-    public static Vec3 getDetainerClawCenter(Player player, int side, float partialTicks) {
+    public static Vec3 getExactCoreCenter(Player player, float partialTicks) {
         double px = Mth.lerp(partialTicks, player.xo, player.getX());
         double py = Mth.lerp(partialTicks, player.yo, player.getY());
         double pz = Mth.lerp(partialTicks, player.zo, player.getZ());
-
         float bodyYaw = Mth.rotLerp(partialTicks, player.yBodyRotO, player.yBodyRot);
-        float headYaw = Mth.rotLerp(partialTicks, player.yHeadRotO, player.yHeadRot);
-        float headPitch = Mth.lerp(partialTicks, player.xRotO, player.getXRot());
-
         float bodyYawRad = bodyYaw * Mth.DEG_TO_RAD;
-        Vec3 bodyForward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
-        Vec3 bodyRight = new Vec3(-bodyForward.z, 0.0, bodyForward.x); // Player's right (-X in geo)
-
-        // Base shoulder pivot of the arm: [side * 2.9 / 16, 21.2 / 16, -4.55 / 16 forward]
-        double crouchDrop = player.isCrouching() ? 0.22 : 0.0;
-        double sideSign = (side == -1) ? 1.0 : -1.0; // bodyRight points to -X (right side)
-        Vec3 shoulderPos = new Vec3(px, py + 1.325 - crouchDrop, pz)
-                .add(bodyRight.scale(sideSign * 0.18125))
-                .subtract(bodyForward.scale(0.284));
-
-        boolean deployed = player.getPersistentData().getBoolean("astrotech_claw_deployed");
-        float armPitch = 0.22F;
-        float aimYawDeg = bodyYaw;
-        if (deployed) {
-            float relYaw = Mth.clamp(Mth.wrapDegrees(headYaw - bodyYaw), -65.0F, 65.0F);
-            aimYawDeg = bodyYaw + relYaw + (side == -1 ? -8.0F : 8.0F);
-            armPitch = Mth.clamp(-headPitch * Mth.DEG_TO_RAD, -1.25F, 1.25F);
-        }
-
-        float aimYawRad = aimYawDeg * Mth.DEG_TO_RAD;
-        Vec3 aimForward = new Vec3(-Mth.sin(aimYawRad), 0.0, Mth.cos(aimYawRad)).normalize();
-        Vec3 aimRight = new Vec3(-aimForward.z, 0.0, aimForward.x);
-
-        // Local offset from arm base [+/-2.9, 21.2, 4.55] to claw emitter [+/-10.6, 34.6, 1.05]:
-        // lateral = 7.7/16 = 0.481, up = 13.4/16 = 0.8375, forward = 3.5/16 = 0.219
-        double localSide = sideSign * 0.48125;
-        double localUp = 0.8375;
-        double localFwd = 0.219;
-
-        // Rotate (localUp, localFwd) around pitch axis (armPitch > 0 tilts forward UP)
-        double cosP = Math.cos(armPitch);
-        double sinP = Math.sin(armPitch);
-        double rotUp = localUp * cosP + localFwd * sinP;
-        double rotFwd = -localUp * sinP + localFwd * cosP;
-
-        return shoulderPos
-                .add(aimRight.scale(localSide))
-                .add(0.0, rotUp, 0.0)
-                .add(aimForward.scale(rotFwd));
-    }
-
-    public static class LaserRayResult {
-        public final Vec3 hitPos;
-        public final Entity hitEntity;
-
-        public LaserRayResult(Vec3 hitPos, Entity hitEntity) {
-            this.hitPos = hitPos;
-            this.hitEntity = hitEntity;
-        }
-    }
-
-    public static LaserRayResult traceClawLaser(Player player, float partialTicks) {
-        Level level = player.level();
-        Vec3 eyePos = player.getEyePosition(partialTicks);
-        Vec3 lookVec = player.getViewVector(partialTicks).normalize();
-        Vec3 endPos = eyePos.add(lookVec.scale(CLAW_LASER_RANGE));
-
-        BlockHitResult blockHit = level.clip(new ClipContext(
-                eyePos, endPos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-        Vec3 closestHitPos = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : endPos;
-        double closestDistSqr = eyePos.distanceToSqr(closestHitPos);
-        Entity closestEntity = null;
-
-        AABB searchBox = player.getBoundingBox().expandTowards(lookVec.scale(CLAW_LASER_RANGE)).inflate(1.2);
-        List<Entity> candidates = level.getEntities(player, searchBox,
-                e -> e.isPickable() && e.isAlive() && !e.isSpectator() && e != player.getVehicle());
-
-        for (Entity candidate : candidates) {
-            AABB entityBox = candidate.getBoundingBox().inflate(0.45);
-            Optional<Vec3> clipPt = entityBox.clip(eyePos, closestHitPos);
-            if (entityBox.contains(eyePos)) {
-                closestEntity = candidate;
-                closestHitPos = eyePos;
-                closestDistSqr = 0.0;
-            } else if (clipPt.isPresent()) {
-                double dSqr = eyePos.distanceToSqr(clipPt.get());
-                if (dSqr < closestDistSqr) {
-                    closestDistSqr = dSqr;
-                    closestHitPos = clipPt.get();
-                    closestEntity = candidate;
-                }
-            }
-        }
-
-        return new LaserRayResult(closestHitPos, closestEntity);
+        Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
+        double yOffset = player.isCrouching() ? 0.98 : 1.175;
+        return new Vec3(px, py + yOffset, pz).add(forward.scale(0.259));
     }
 
     @SubscribeEvent
@@ -172,20 +77,18 @@ public class AstroFlightHandler {
             player.fallDistance = 0.0F;
 
             boolean accelMode = player.getPersistentData().getBoolean("astrotech_boost");
-            boolean clawOverdrive = player.getPersistentData().getBoolean("astrotech_claw_overdrive");
-            boolean clawLaser = player.getPersistentData().getBoolean("astrotech_claw_laser");
 
             if (player.getAbilities().flying && accelMode) {
-                applySmooth25xZeroInertiaFlight(player);
+                applySmoothZeroInertiaWarpFlight(player);
+            } else {
+                player.getPersistentData().putBoolean("astrotech_was_moving", false);
             }
 
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                spawnCoreOnlyParticles(serverLevel, player, accelMode);
-                if (clawOverdrive) {
-                    spawnClawOverdriveParticles(serverLevel, player);
-                }
-                if (clawLaser) {
-                    processClawLaserServerTick(serverLevel, player);
+                if (accelMode) {
+                    checkCollisionAndDiveShockwave(serverLevel, player);
+                } else {
+                    player.getPersistentData().putBoolean("astrotech_was_diving", false);
                 }
             }
         } else {
@@ -193,9 +96,8 @@ public class AstroFlightHandler {
                 player.getAbilities().mayfly = false;
                 player.getAbilities().flying = false;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
-                player.getPersistentData().putBoolean("astrotech_claw_deployed", false);
-                player.getPersistentData().putBoolean("astrotech_claw_overdrive", false);
-                player.getPersistentData().putBoolean("astrotech_claw_laser", false);
+                player.getPersistentData().putBoolean("astrotech_was_moving", false);
+                player.getPersistentData().putBoolean("astrotech_was_diving", false);
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
                 }
@@ -203,67 +105,7 @@ public class AstroFlightHandler {
         }
     }
 
-    private static void spawnClawOverdriveParticles(ServerLevel level, Player player) {
-        try {
-            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
-                    ? ModParticles.ASTRO_SPARK.get()
-                    : ParticleTypes.FLAME;
-            Vec3 rightClaw = getDetainerClawCenter(player, -1, 1.0F);
-            Vec3 leftClaw = getDetainerClawCenter(player, 1, 1.0F);
-            level.sendParticles(spark, rightClaw.x, rightClaw.y, rightClaw.z, 2, 0.14, 0.14, 0.14, 0.03);
-            level.sendParticles(spark, leftClaw.x, leftClaw.y, leftClaw.z, 2, 0.14, 0.14, 0.14, 0.03);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static void processClawLaserServerTick(ServerLevel level, Player player) {
-        try {
-            LaserRayResult hit = traceClawLaser(player, 1.0F);
-            Vec3 hitPos = hit.hitPos;
-
-            if (player.tickCount % 2 == 0) {
-                level.playSound(null, player.getX(), player.getY() + 1.8, player.getZ(),
-                        SoundEvents.BEACON_AMBIENT, SoundSource.PLAYERS, 0.60F, 1.90F);
-            }
-
-            if (hit.hitEntity != null) {
-                Entity target = hit.hitEntity;
-                Vec3 prevMotion = target.getDeltaMovement();
-
-                // Remove invulnerability frames BEFORE & AFTER hit -> rapid multi-hit every tick ("드르르르륵")
-                target.invulnerableTime = 0;
-                if (target instanceof LivingEntity living) {
-                    living.invulnerableTime = 0;
-                }
-
-                boolean damaged = target.hurt(player.damageSources().indirectMagic(player, player), CLAW_LASER_DAMAGE_PER_TICK);
-
-                target.invulnerableTime = 0;
-                if (target instanceof LivingEntity living) {
-                    living.invulnerableTime = 0;
-                }
-
-                if (damaged) {
-                    target.setDeltaMovement(prevMotion.x * 0.45, Math.min(prevMotion.y, 0.12), prevMotion.z * 0.45);
-                    target.hurtMarked = true;
-
-                    if (player.tickCount % 2 == 0) {
-                        level.playSound(null, hitPos.x, hitPos.y, hitPos.z,
-                                SoundEvents.GENERIC_BURN, SoundSource.PLAYERS, 0.45F, 1.85F);
-                    }
-                }
-            }
-
-            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
-                    ? ModParticles.ASTRO_SPARK.get()
-                    : ParticleTypes.FLAME;
-            level.sendParticles(spark, hitPos.x, hitPos.y, hitPos.z, 4, 0.12, 0.12, 0.12, 0.08);
-            level.sendParticles(ParticleTypes.FLAME, hitPos.x, hitPos.y, hitPos.z, 2, 0.08, 0.08, 0.08, 0.04);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    public static void applySmooth25xZeroInertiaFlight(Player player) {
+    public static void applySmoothZeroInertiaWarpFlight(Player player) {
         float forwardInput = player.zza;
         float strafeInput = player.xxa;
         boolean ascending = player.getPersistentData().getBoolean("astrotech_up");
@@ -274,11 +116,19 @@ public class AstroFlightHandler {
                 || ascending
                 || descending;
 
+        boolean wasMoving = player.getPersistentData().getBoolean("astrotech_was_moving");
+
         if (!hasInput) {
+            // Instant dead stop: eliminates sliding inertia
             if (player.getDeltaMovement().lengthSqr() > 1.0E-5) {
                 player.setDeltaMovement(Vec3.ZERO);
                 player.hurtMarked = true;
             }
+            // Hard-brake sonic ring when stopping from high-speed warp flight
+            if (wasMoving && !player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
+                triggerSonicBurstVisual(serverLevel, player, false);
+            }
+            player.getPersistentData().putBoolean("astrotech_was_moving", false);
             return;
         }
 
@@ -309,35 +159,136 @@ public class AstroFlightHandler {
             moveDir = moveDir.normalize();
             player.setDeltaMovement(moveDir.scale(3.8));
             player.hurtMarked = true;
+
+            // Track fast downward dive for ground slam shockwave
+            if (moveDir.y < -0.42) {
+                player.getPersistentData().putBoolean("astrotech_was_diving", true);
+            }
+
+            // Sonic boom burst when initiating warp acceleration from hover
+            if (!wasMoving && !player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
+                triggerSonicBurstVisual(serverLevel, player, true);
+            }
+            player.getPersistentData().putBoolean("astrotech_was_moving", true);
         }
     }
 
-    private static void spawnCoreOnlyParticles(ServerLevel level, Player player, boolean accelMode) {
-        try {
-            ParticleOptions coreSpark = ModParticles.ASTRO_SPARK.isPresent()
-                    ? ModParticles.ASTRO_SPARK.get()
-                    : ParticleTypes.FLAME;
+    private static void triggerSonicBurstVisual(ServerLevel level, Player player, boolean accelerating) {
+        int lastBurstTick = player.getPersistentData().getInt("astrotech_last_burst_tick");
+        if (player.tickCount - lastBurstTick < 8) {
+            return;
+        }
+        player.getPersistentData().putInt("astrotech_last_burst_tick", player.tickCount);
 
-            RandomSource rand = player.getRandom();
-            float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
-            Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
-            Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
+        double cx = player.getX();
+        double cy = player.getY() + 1.0;
+        double cz = player.getZ();
 
-            Vec3 corePos = getCoreCenterPos(player);
-            int coreCount = accelMode ? 5 : 2;
-            for (int i = 0; i < coreCount; i++) {
-                double angle = rand.nextDouble() * Math.PI * 2.0;
-                double radius = 0.08 + rand.nextDouble() * 0.11;
-                Vec3 offset = right.scale(Math.cos(angle) * radius).add(0.0, Math.sin(angle) * radius, 0.0);
-                Vec3 p = corePos.add(offset);
-                level.sendParticles(coreSpark,
-                        p.x, p.y, p.z, 1,
-                        (rand.nextDouble() - 0.5) * 0.015,
-                        (rand.nextDouble() - 0.5) * 0.015,
-                        (rand.nextDouble() - 0.5) * 0.015,
-                        0.005);
+        if (accelerating) {
+            level.playSound(null, cx, cy, cz,
+                    SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 0.55F, 1.55F);
+            level.playSound(null, cx, cy, cz,
+                    SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 0.70F, 0.85F);
+        } else {
+            level.playSound(null, cx, cy, cz,
+                    SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 0.35F, 1.90F);
+        }
+
+        if (ModNetwork.CHANNEL != null && player instanceof ServerPlayer) {
+            ModNetwork.CHANNEL.send(
+                    PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                    new WarpShockwavePacket(cx, cy, cz, accelerating ? 3.8F : 2.6F, 9, false)
+            );
+        }
+    }
+
+    private static void checkCollisionAndDiveShockwave(ServerLevel level, Player player) {
+        int lastWaveTick = player.getPersistentData().getInt("astrotech_last_wave_tick");
+        boolean onCooldown = (player.tickCount - lastWaveTick) < WARP_SHOCKWAVE_COOLDOWN_TICKS;
+
+        Vec3 vel = player.getDeltaMovement();
+        double speed = vel.length();
+        boolean isFlying = player.getAbilities().flying;
+        boolean wasDiving = player.getPersistentData().getBoolean("astrotech_was_diving");
+
+        // 1) Ground Dive Slam detection: diving fast in Acceleration Mode and hitting the ground/floor
+        if (wasDiving && (player.onGround() || (!isFlying && player.verticalCollision))) {
+            player.getPersistentData().putBoolean("astrotech_was_diving", false);
+            if (!onCooldown) {
+                detonateWarpShockwave(level, player, player.getX(), player.getY() + 0.15, player.getZ());
+                return;
             }
-        } catch (Throwable ignored) {
+        }
+
+        // 2) High-speed Enemy Ram / Collision detection while warp flying
+        if (isFlying && speed > 0.75 && !onCooldown) {
+            AABB ramBox = player.getBoundingBox().expandTowards(vel.normalize().scale(1.35)).inflate(0.75);
+            List<LivingEntity> hitTargets = level.getEntitiesOfClass(LivingEntity.class, ramBox,
+                    e -> e != player && e.isAlive() && !e.isSpectator() && e != player.getVehicle());
+
+            if (!hitTargets.isEmpty()) {
+                detonateWarpShockwave(level, player, player.getX(), player.getY() + 0.85, player.getZ());
+            }
+        }
+    }
+
+    public static void detonateWarpShockwave(ServerLevel level, Player player, double cx, double cy, double cz) {
+        player.getPersistentData().putInt("astrotech_last_wave_tick", player.tickCount);
+        player.getPersistentData().putBoolean("astrotech_was_diving", false);
+
+        // Impact sonic boom & explosion audio
+        level.playSound(null, cx, cy, cz,
+                SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.15F, 1.15F);
+        level.playSound(null, cx, cy, cz,
+                SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.85F, 1.35F);
+
+        // Broadcast 3D expanding orange shockwave rings to all nearby clients
+        if (ModNetwork.CHANNEL != null && player instanceof ServerPlayer) {
+            ModNetwork.CHANNEL.send(
+                    PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                    new WarpShockwavePacket(cx, cy, cz, (float) WARP_SHOCKWAVE_RADIUS, 12, true)
+            );
+        }
+
+        // Particle burst
+        ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                ? ModParticles.ASTRO_SPARK.get()
+                : ParticleTypes.FLAME;
+        level.sendParticles(spark, cx, cy + 0.3, cz, 36, 1.8, 0.5, 1.8, 0.25);
+        level.sendParticles(ParticleTypes.FLAME, cx, cy + 0.2, cz, 24, 1.6, 0.3, 1.6, 0.18);
+        level.sendParticles(ParticleTypes.EXPLOSION, cx, cy + 0.4, cz, 3, 0.6, 0.3, 0.6, 0.02);
+
+        // AoE Damage & Radial Knockback Launch (wearer is completely immune)
+        AABB waveBox = new AABB(
+                cx - WARP_SHOCKWAVE_RADIUS, cy - 3.0, cz - WARP_SHOCKWAVE_RADIUS,
+                cx + WARP_SHOCKWAVE_RADIUS, cy + 4.5, cz + WARP_SHOCKWAVE_RADIUS
+        );
+        List<LivingEntity> targets = level.getEntitiesOfClass(LivingEntity.class, waveBox,
+                e -> e != player && e.isAlive() && !e.isSpectator() && e != player.getVehicle());
+
+        Vec3 center = new Vec3(cx, cy, cz);
+        for (LivingEntity target : targets) {
+            double dist = target.position().distanceTo(center);
+            if (dist <= WARP_SHOCKWAVE_RADIUS) {
+                target.invulnerableTime = 0;
+                target.hurt(player.damageSources().indirectMagic(player, player), WARP_SHOCKWAVE_DAMAGE);
+                target.invulnerableTime = 0;
+
+                Vec3 pushDir = target.position().subtract(center);
+                Vec3 horizPush = new Vec3(pushDir.x, 0.0, pushDir.z);
+                if (horizPush.lengthSqr() < 1.0E-4) {
+                    horizPush = new Vec3(1.0, 0.0, 0.0);
+                } else {
+                    horizPush = horizPush.normalize();
+                }
+                double falloff = 1.0 - (dist / (WARP_SHOCKWAVE_RADIUS + 1.5)) * 0.45;
+                target.setDeltaMovement(
+                        horizPush.x * 1.85 * falloff,
+                        0.72 * falloff,
+                        horizPush.z * 1.85 * falloff
+                );
+                target.hurtMarked = true;
+            }
         }
     }
 }

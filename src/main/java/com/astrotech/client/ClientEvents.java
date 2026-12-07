@@ -8,12 +8,9 @@ import com.astrotech.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.particles.ParticleTypes;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
@@ -63,6 +60,7 @@ public class ClientEvents {
 
         private static float clientCoreEnergy = AstroFlightHandler.CORE_MAX_ENERGY;
         private static int clientOverheatTicks = 0;
+        private static int clientHitAlertTicks = 0;
 
         private static float currentWarpFovBonus = 0.0F;
         private static float currentCameraRoll = 0.0F;
@@ -73,9 +71,33 @@ public class ClientEvents {
 
         private static Vec3 prevWheelCenter = null;
 
-        public static void applyServerCoreState(float energy, int overheatTicks, boolean forceDisableBoost) {
+        public static float getClientCoreEnergyRatio() {
+            return Mth.clamp(clientCoreEnergy / AstroFlightHandler.CORE_MAX_ENERGY, 0.0F, 1.0F);
+        }
+
+        public static boolean isClientCoreOverheated() {
+            return clientOverheatTicks > 0;
+        }
+
+        public static int getClientOverheatTicks() {
+            return clientOverheatTicks;
+        }
+
+        public static boolean isClientCoreHitFlash() {
+            return clientHitAlertTicks > 0;
+        }
+
+        public static void applyServerCoreState(float energy, int overheatTicks, int hitAlertTicks, boolean forceDisableBoost) {
             clientCoreEnergy = Mth.clamp(energy, 0.0F, AstroFlightHandler.CORE_MAX_ENERGY);
             clientOverheatTicks = Math.max(0, overheatTicks);
+            clientHitAlertTicks = Math.max(0, hitAlertTicks);
+
+            if (clientOverheatTicks > 0) {
+                clientCoreEnergy = 0.0F;
+            } else if (clientCoreEnergy <= 0.05F) {
+                clientCoreEnergy = 0.0F;
+                clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
+            }
 
             Minecraft mc = Minecraft.getInstance();
             Player player = mc.player;
@@ -86,7 +108,7 @@ public class ClientEvents {
                 data.putInt("astrotech_core_overheat", clientOverheatTicks);
             }
 
-            if (forceDisableBoost || clientOverheatTicks > 0 || clientCoreEnergy <= 0.1F) {
+            if (forceDisableBoost || clientOverheatTicks > 0 || clientCoreEnergy <= 0.05F) {
                 accelMode = false;
                 if (player != null) {
                     player.getPersistentData().putBoolean("astrotech_boost", false);
@@ -267,22 +289,34 @@ public class ClientEvents {
                 prevWheelCenter = null;
                 currentBodyLean = 0.0F;
                 currentBodyBank = 0.0F;
+                clientHitAlertTicks = 0;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 player.getPersistentData().putBoolean("astrotech_ctrl", false);
                 player.getPersistentData().putBoolean("astrotech_has_wish", false);
                 return;
             }
 
-            // Smooth local prediction of core energy & overheat between server sync packets
+            if (clientHitAlertTicks > 0) {
+                clientHitAlertTicks--;
+            }
+
+            // Smooth local prediction of core energy & 7.5s overheat lockout
             if (clientOverheatTicks > 0) {
                 clientOverheatTicks = Math.max(0, clientOverheatTicks - 1);
+                clientCoreEnergy = 0.0F;
+                accelMode = false;
+            } else if (clientCoreEnergy <= 0.05F) {
+                // Reaching 0% immediately locks into 7.5s Overheat instead of recharging
+                clientCoreEnergy = 0.0F;
+                clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
                 accelMode = false;
             } else if (accelMode) {
                 float drain = (player.getAbilities().flying && player.getPersistentData().getBoolean("astrotech_was_moving"))
                         ? AstroFlightHandler.DRAIN_WARP_MOVING_PER_TICK
                         : AstroFlightHandler.DRAIN_WARP_HOVER_PER_TICK;
                 clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - drain);
-                if (clientCoreEnergy <= 0.01F) {
+                if (clientCoreEnergy <= 0.05F) {
+                    clientCoreEnergy = 0.0F;
                     accelMode = false;
                     clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
                 }
@@ -345,7 +379,7 @@ public class ClientEvents {
             pData.putDouble("astrotech_wish_y", wishDir.y);
             pData.putDouble("astrotech_wish_z", wishDir.z);
 
-            // Detect one-shot Fighter-Jet Afterburner ignition when Alt + Ctrl is activated while airborne!
+            // Detect one-shot Fighter-Jet Afterburner ignition when Alt + Ctrl is activated while airborne
             boolean triggerJetBurstNow = false;
             if (player.getAbilities().flying && accelMode && ctrlCurrentlyDown && clientOverheatTicks == 0) {
                 if (ctrlJustPressed || altJustPressed) {
@@ -353,6 +387,13 @@ public class ClientEvents {
                         triggerJetBurstNow = true;
                         clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - AstroFlightHandler.COST_JET_BURST);
                         pData.putFloat("astrotech_core_energy", clientCoreEnergy);
+                        if (clientCoreEnergy <= 0.05F) {
+                            clientCoreEnergy = 0.0F;
+                            clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
+                            accelMode = false;
+                            pData.putBoolean("astrotech_boost", false);
+                            pData.putInt("astrotech_core_overheat", clientOverheatTicks);
+                        }
                     } else {
                         player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.70F);
                     }
@@ -408,61 +449,6 @@ public class ClientEvents {
             } else {
                 prevWheelCenter = null;
             }
-
-            // 3) Live Core Energy & Overheat Action Bar Gauge HUD
-            if (player.tickCount % 2 == 0) {
-                renderCoreActionBarHud(player, accelMode);
-            }
-        }
-
-        private static void renderCoreActionBarHud(Player player, boolean accelMode) {
-            int pct = Math.round(clientCoreEnergy);
-            int filledBars = Mth.clamp(Math.round(clientCoreEnergy / 10.0F), 0, 10);
-            int emptyBars = 10 - filledBars;
-            String barStr = "[" + "■".repeat(filledBars) + "□".repeat(emptyBars) + "]";
-
-            if (clientOverheatTicks > 0) {
-                float secLeft = clientOverheatTicks / 20.0F;
-                String secText = String.format("%.1f", secLeft);
-                MutableComponent msg = Component.literal("🔥 CORE 과부하! 냉각 중 (" + secText + "초) ")
-                        .withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
-                        .append(Component.literal(barStr + " 0% | 기본 비행만 가능").withStyle(ChatFormatting.DARK_RED));
-                player.displayClientMessage(msg, true);
-                return;
-            }
-
-            ChatFormatting barColor;
-            if (pct <= 22) {
-                barColor = (player.tickCount % 8 < 4) ? ChatFormatting.RED : ChatFormatting.GOLD;
-            } else if (accelMode) {
-                barColor = ChatFormatting.AQUA;
-            } else if (pct >= 99) {
-                barColor = ChatFormatting.GREEN;
-            } else {
-                barColor = ChatFormatting.GOLD;
-            }
-
-            String modeLabel;
-            ChatFormatting modeColor;
-            if (pct <= 22) {
-                modeLabel = "⚠ 저전력 (정면 피격·과부하 주의)";
-                modeColor = ChatFormatting.RED;
-            } else if (accelMode) {
-                modeLabel = "⚡ 워프 가속 활성 (Alt+Ctrl 돌진 가능)";
-                modeColor = ChatFormatting.GOLD;
-            } else if (pct >= 99) {
-                modeLabel = "자체 발전 완료 · 즉시 가속 가능";
-                modeColor = ChatFormatting.YELLOW;
-            } else {
-                modeLabel = "CORE 자체 충전 중...";
-                modeColor = ChatFormatting.GRAY;
-            }
-
-            MutableComponent hud = Component.literal("⚡ CORE: ")
-                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-                    .append(Component.literal(barStr + " " + pct + "% ").withStyle(barColor, ChatFormatting.BOLD))
-                    .append(Component.literal("| " + modeLabel).withStyle(modeColor));
-            player.displayClientMessage(hud, true);
         }
 
         private static void fireSingleFighterJetSonicBoom(ClientLevel level, Player player, Vec3 launchDir) {
@@ -561,7 +547,6 @@ public class ClientEvents {
                 Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
 
                 if (clientOverheatTicks > 0) {
-                    // Cooling smoke around the chest core perimeter during Overheat
                     if (player.tickCount % 2 == 0) {
                         double ang = rand.nextDouble() * Math.PI * 2.0;
                         double rad = 0.14 + rand.nextDouble() * 0.08;

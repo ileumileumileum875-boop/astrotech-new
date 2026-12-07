@@ -1,6 +1,7 @@
 package com.astrotech.client;
 
 import com.astrotech.AstroTechMod;
+import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.item.AstroSuitItem;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
@@ -35,26 +36,41 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         if (entity == null) {
             entity = Minecraft.getInstance().player;
         }
-        boolean accelMode = (entity instanceof Player player) && player.getPersistentData().getBoolean("astrotech_boost");
+
+        boolean accelMode = false;
+        boolean overheated = false;
+        float energyRatio = 1.0F;
+        if (entity instanceof Player player) {
+            accelMode = player.getPersistentData().getBoolean("astrotech_boost");
+            overheated = AstroFlightHandler.isCoreOverheated(player);
+            energyRatio = AstroFlightHandler.getCoreEnergy(player) / AstroFlightHandler.CORE_MAX_ENERGY;
+        }
 
         double elapsedSec = System.nanoTime() / 1_000_000_000.0;
         float twoPi = (float) (Math.PI * 2.0);
 
         CoreGeoBone frontCore = this.getAnimationProcessor().getBone("front_core_spinner");
         if (frontCore != null) {
-            float speed = accelMode ? 9.5F : 2.8F;
+            float speed;
+            if (overheated) {
+                speed = 0.45F;
+            } else if (accelMode) {
+                speed = 4.5F + 5.5F * energyRatio;
+            } else {
+                speed = 1.1F + 1.9F * energyRatio;
+            }
             frontCore.setRotZ((float) ((elapsedSec * speed) % twoPi));
         }
 
         CoreGeoBone backEnergy = this.getAnimationProcessor().getBone("back_orange_energy");
         if (backEnergy != null) {
-            float speed = accelMode ? 8.0F : 2.2F;
+            float speed = overheated ? 1.1F : (accelMode ? 8.0F : 2.2F);
             backEnergy.setRotZ(-(float) ((elapsedSec * speed) % twoPi));
         }
 
         CoreGeoBone backLines = this.getAnimationProcessor().getBone("back_energy_lines");
         if (backLines != null) {
-            float speed = accelMode ? 11.5F : 3.2F;
+            float speed = overheated ? 1.4F : (accelMode ? 11.5F : 3.2F);
             backLines.setRotZ((float) ((elapsedSec * speed) % twoPi));
         }
     }

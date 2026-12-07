@@ -1,5 +1,6 @@
 package com.astrotech.network;
 
+import com.astrotech.event.AstroFlightHandler;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -54,7 +55,11 @@ public class BoostStatePacket {
             ServerPlayer player = ctx.get().getSender();
             if (player != null) {
                 var data = player.getPersistentData();
-                data.putBoolean("astrotech_boost", msg.boosting);
+                boolean overheated = AstroFlightHandler.isCoreOverheated(player);
+                float energy = AstroFlightHandler.getCoreEnergy(player);
+
+                boolean allowedBoost = msg.boosting && !overheated && energy > 0.5F;
+                data.putBoolean("astrotech_boost", allowedBoost);
                 data.putBoolean("astrotech_ctrl", msg.ctrlSprinting);
                 data.putBoolean("astrotech_has_wish", msg.hasWish);
                 data.putDouble("astrotech_wish_x", msg.wishX);
@@ -62,18 +67,23 @@ public class BoostStatePacket {
                 data.putDouble("astrotech_wish_z", msg.wishZ);
 
                 if (msg.jetBurst) {
-                    Vec3 launchDir;
-                    if (msg.hasWish) {
-                        Vec3 w = new Vec3(msg.wishX, msg.wishY, msg.wishZ);
-                        launchDir = w.lengthSqr() > 1.0E-4 ? w.normalize() : player.getLookAngle().normalize();
+                    if (allowedBoost && energy >= AstroFlightHandler.COST_JET_BURST) {
+                        AstroFlightHandler.consumeCoreEnergy(player, AstroFlightHandler.COST_JET_BURST, false);
+                        Vec3 launchDir;
+                        if (msg.hasWish) {
+                            Vec3 w = new Vec3(msg.wishX, msg.wishY, msg.wishZ);
+                            launchDir = w.lengthSqr() > 1.0E-4 ? w.normalize() : player.getLookAngle().normalize();
+                        } else {
+                            launchDir = player.getLookAngle().normalize();
+                        }
+                        data.putInt("astrotech_jet_launch_ticks", 10);
+                        data.putDouble("astrotech_cur_speed", AstroFlightHandler.WARP_CTRL_OVERDRIVE_SPEED);
+                        data.putDouble("astrotech_jet_dir_x", launchDir.x);
+                        data.putDouble("astrotech_jet_dir_y", launchDir.y);
+                        data.putDouble("astrotech_jet_dir_z", launchDir.z);
                     } else {
-                        launchDir = player.getLookAngle().normalize();
+                        AstroFlightHandler.syncCoreStateToClient(player, overheated);
                     }
-                    data.putInt("astrotech_jet_launch_ticks", 10);
-                    data.putDouble("astrotech_cur_speed", 4.65);
-                    data.putDouble("astrotech_jet_dir_x", launchDir.x);
-                    data.putDouble("astrotech_jet_dir_y", launchDir.y);
-                    data.putDouble("astrotech_jet_dir_z", launchDir.z);
                 }
             }
         });

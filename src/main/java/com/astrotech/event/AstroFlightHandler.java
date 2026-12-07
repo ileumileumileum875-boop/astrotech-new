@@ -3,6 +3,7 @@ package com.astrotech.event;
 import com.astrotech.AstroTechMod;
 import com.astrotech.init.ModItems;
 import com.astrotech.init.ModParticles;
+import com.astrotech.network.CoreStatePacket;
 import com.astrotech.network.ModNetwork;
 import com.astrotech.network.WarpShockwavePacket;
 import net.minecraft.core.particles.ParticleOptions;
@@ -12,12 +13,15 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
@@ -43,10 +47,81 @@ public class AstroFlightHandler {
     public static final float DETAINER_RAM_DAMAGE = 35.0F;
     public static final long DETAINER_RAM_TARGET_COOLDOWN_TICKS = 6L;
 
+    // G-Man 3.0 Self-Generating Core Constants
+    public static final float CORE_MAX_ENERGY = 100.0F;
+    public static final int CORE_OVERHEAT_DURATION_TICKS = 70; // 3.5 seconds cooling lockout
+    public static final float CORE_RECHARGE_PER_TICK = 0.85F;  // +17.0%/sec self-generation when Alt is OFF
+    public static final float DRAIN_WARP_MOVING_PER_TICK = 0.36F;
+    public static final float DRAIN_WARP_HOVER_PER_TICK = 0.08F;
+    public static final float COST_JET_BURST = 22.0F;
+    public static final float COST_WARP_RAM_PER_HIT = 6.0F;
+    public static final float COST_LANDING_SHOCKWAVE = 18.0F;
+
     private static final Map<UUID, Map<UUID, Long>> DETAINER_RAM_COOLDOWNS = new HashMap<>();
 
     public static boolean isWearingSuit(Player player) {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
+    }
+
+    public static float getCoreEnergy(Player player) {
+        var data = player.getPersistentData();
+        if (!data.getBoolean("astrotech_core_init")) {
+            data.putBoolean("astrotech_core_init", true);
+            data.putFloat("astrotech_core_energy", CORE_MAX_ENERGY);
+            data.putInt("astrotech_core_overheat", 0);
+        }
+        return Mth.clamp(data.getFloat("astrotech_core_energy"), 0.0F, CORE_MAX_ENERGY);
+    }
+
+    public static int getCoreOverheatTicks(Player player) {
+        return Math.max(0, player.getPersistentData().getInt("astrotech_core_overheat"));
+    }
+
+    public static boolean isCoreOverheated(Player player) {
+        return getCoreOverheatTicks(player) > 0;
+    }
+
+    public static void syncCoreStateToClient(ServerPlayer player, boolean forceDisableBoost) {
+        if (ModNetwork.CHANNEL != null && player != null) {
+            float energy = getCoreEnergy(player);
+            int overheat = getCoreOverheatTicks(player);
+            ModNetwork.CHANNEL.send(
+                    PacketDistributor.PLAYER.with(() -> player),
+                    new CoreStatePacket(energy, overheat, forceDisableBoost)
+            );
+        }
+    }
+
+    public static void triggerCoreOverheat(ServerPlayer player) {
+        var data = player.getPersistentData();
+        data.putFloat("astrotech_core_energy", 0.0F);
+        data.putInt("astrotech_core_overheat", CORE_OVERHEAT_DURATION_TICKS);
+        data.putBoolean("astrotech_boost", false);
+        data.putInt("astrotech_jet_launch_ticks", 0);
+
+        ServerLevel level = player.serverLevel();
+        Vec3 corePos = getExactCoreCenter(player, 1.0F);
+        level.playSound(null, corePos.x, corePos.y, corePos.z,
+                SoundEvents.BEACON_DEACTIVATE, SoundSource.PLAYERS, 1.15F, 0.65F);
+        level.playSound(null, corePos.x, corePos.y, corePos.z,
+                SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 0.95F, 1.25F);
+        level.sendParticles(ParticleTypes.LARGE_SMOKE, corePos.x, corePos.y, corePos.z, 14, 0.22, 0.22, 0.22, 0.04);
+
+        syncCoreStateToClient(player, true);
+    }
+
+    public static void consumeCoreEnergy(ServerPlayer player, float amount, boolean allowImmediateOverheat) {
+        if (isCoreOverheated(player)) {
+            return;
+        }
+        float cur = getCoreEnergy(player);
+        float next = Math.max(0.0F, cur - amount);
+        player.getPersistentData().putFloat("astrotech_core_energy", next);
+        if (next <= 0.01F) {
+            triggerCoreOverheat(player);
+        } else if (allowImmediateOverheat) {
+            syncCoreStateToClient(player, false);
+        }
     }
 
     public static Vec3 getExactWheelDiscCenter(Player player) {
@@ -68,6 +143,66 @@ public class AstroFlightHandler {
         return new Vec3(px, py + yOffset, pz).add(forward.scale(0.259));
     }
 
+    /**
+     * Con 2 - Frontal Core Vulnerability:
+     * Because the G-Man 3.0 reactor core is exposed on the chest, taking frontal hits drains core energy
+     * and can force an immediate Core Overheat!
+     */
+    @SubscribeEvent
+    public static void onPlayerHurt(LivingHurtEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (!isWearingSuit(player)) return;
+
+        float dmg = event.getAmount();
+        if (dmg < 1.5F) return;
+
+        DamageSource source = event.getSource();
+        Vec3 sourcePos = source.getSourcePosition();
+        if (sourcePos == null) {
+            Entity attacker = source.getDirectEntity() != null ? source.getDirectEntity() : source.getEntity();
+            if (attacker != null) {
+                sourcePos = attacker.position().add(0.0, attacker.getBbHeight() * 0.5, 0.0);
+            }
+        }
+        if (sourcePos == null) return;
+
+        Vec3 toAttacker = sourcePos.subtract(player.position());
+        Vec3 horizToAttacker = new Vec3(toAttacker.x, 0.0, toAttacker.z);
+        if (horizToAttacker.lengthSqr() < 1.0E-4) return;
+        horizToAttacker = horizToAttacker.normalize();
+
+        float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
+        Vec3 bodyForward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
+
+        double dot = bodyForward.dot(horizToAttacker);
+        if (dot > 0.32) {
+            // Frontal core hit!
+            ServerLevel level = player.serverLevel();
+            Vec3 corePos = getExactCoreCenter(player, 1.0F);
+
+            level.playSound(null, corePos.x, corePos.y, corePos.z,
+                    SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 0.95F, 1.45F);
+            level.playSound(null, corePos.x, corePos.y, corePos.z,
+                    SoundEvents.ZOMBIE_ATTACK_IRON_DOOR, SoundSource.PLAYERS, 0.90F, 1.30F);
+
+            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                    ? ModParticles.ASTRO_SPARK.get()
+                    : ParticleTypes.FLAME;
+            level.sendParticles(spark, corePos.x, corePos.y, corePos.z, 18, 0.25, 0.25, 0.25, 0.16);
+            level.sendParticles(ParticleTypes.SMOKE, corePos.x, corePos.y, corePos.z, 10, 0.18, 0.18, 0.18, 0.04);
+
+            float energyBefore = getCoreEnergy(player);
+            float drain = Math.max(6.0F, dmg * 2.8F);
+            if (!isCoreOverheated(player)) {
+                if (dmg >= 14.0F && energyBefore < 35.0F) {
+                    triggerCoreOverheat(player);
+                } else {
+                    consumeCoreEnergy(player, drain, true);
+                }
+            }
+        }
+    }
+
     @SubscribeEvent
     public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
@@ -85,9 +220,19 @@ public class AstroFlightHandler {
             }
             player.fallDistance = 0.0F;
 
-            boolean accelMode = player.getPersistentData().getBoolean("astrotech_boost");
+            // Initialize core energy if needed
+            getCoreEnergy(player);
+
+            boolean overheated = isCoreOverheated(player);
+            boolean accelMode = !overheated && player.getPersistentData().getBoolean("astrotech_boost");
             boolean ctrlSprint = player.getPersistentData().getBoolean("astrotech_ctrl");
 
+            if (overheated) {
+                player.getPersistentData().putBoolean("astrotech_boost", false);
+                player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
+            }
+
+            // Pro 2: Base anti-gravity flight is ALWAYS preserved even when Core Energy is 0% / Overheated!
             if (player.getAbilities().flying) {
                 applyAstroAntiGravityFlight(player, accelMode, ctrlSprint);
             } else {
@@ -96,14 +241,17 @@ public class AstroFlightHandler {
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
             }
 
-            if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                if (accelMode && ctrlSprint && player.getAbilities().flying) {
-                    Vec3 vel = player.getDeltaMovement();
+            if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
+                updateServerCoreEnergyAndOverheat(serverLevel, serverPlayer, accelMode);
+
+                boolean activeBoostAfterTick = !isCoreOverheated(serverPlayer) && serverPlayer.getPersistentData().getBoolean("astrotech_boost");
+                if (activeBoostAfterTick && ctrlSprint && serverPlayer.getAbilities().flying) {
+                    Vec3 vel = serverPlayer.getDeltaMovement();
                     if (vel.length() >= 1.45) {
-                        handleDetainerWarpRam(serverLevel, player, vel);
+                        handleDetainerWarpRam(serverLevel, serverPlayer, vel);
                     }
                 }
-                checkLandingShockwave(serverLevel, player, accelMode);
+                checkLandingShockwave(serverLevel, serverPlayer, activeBoostAfterTick);
             }
         } else {
             if (!player.isCreative() && !player.isSpectator() && player.getAbilities().mayfly) {
@@ -122,6 +270,64 @@ public class AstroFlightHandler {
                     player.onUpdateAbilities();
                 }
             }
+        }
+    }
+
+    private static void updateServerCoreEnergyAndOverheat(ServerLevel level, ServerPlayer player, boolean accelMode) {
+        var data = player.getPersistentData();
+        int overheatTicks = getCoreOverheatTicks(player);
+
+        if (overheatTicks > 0) {
+            overheatTicks--;
+            data.putInt("astrotech_core_overheat", overheatTicks);
+            data.putBoolean("astrotech_boost", false);
+
+            // Overheat cooling smoke & hiss around the chest core
+            if (player.tickCount % 2 == 0) {
+                Vec3 corePos = getExactCoreCenter(player, 1.0F);
+                level.sendParticles(ParticleTypes.SMOKE, corePos.x, corePos.y, corePos.z, 2, 0.14, 0.14, 0.14, 0.02);
+            }
+            if (overheatTicks % 12 == 0 && overheatTicks > 0) {
+                Vec3 corePos = getExactCoreCenter(player, 1.0F);
+                level.playSound(null, corePos.x, corePos.y, corePos.z,
+                        SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 0.25F, 1.65F);
+            }
+
+            if (overheatTicks == 0) {
+                // Cooling complete -> core reboots with 25% starter power
+                data.putFloat("astrotech_core_energy", 25.0F);
+                Vec3 corePos = getExactCoreCenter(player, 1.0F);
+                level.playSound(null, corePos.x, corePos.y, corePos.z,
+                        SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 0.65F, 1.50F);
+                syncCoreStateToClient(player, false);
+            } else if (player.tickCount % 3 == 0) {
+                syncCoreStateToClient(player, true);
+            }
+            return;
+        }
+
+        float energy = getCoreEnergy(player);
+        boolean isFlying = player.getAbilities().flying;
+        boolean isMoving = data.getBoolean("astrotech_was_moving");
+
+        if (accelMode) {
+            float drain = (isFlying && isMoving) ? DRAIN_WARP_MOVING_PER_TICK : DRAIN_WARP_HOVER_PER_TICK;
+            float next = Math.max(0.0F, energy - drain);
+            data.putFloat("astrotech_core_energy", next);
+            if (next <= 0.01F) {
+                triggerCoreOverheat(player);
+                return;
+            }
+        } else {
+            // Pro 1: Self-generating reactor recharges continuously when Alt Acceleration Mode is OFF
+            if (energy < CORE_MAX_ENERGY) {
+                float next = Math.min(CORE_MAX_ENERGY, energy + CORE_RECHARGE_PER_TICK);
+                data.putFloat("astrotech_core_energy", next);
+            }
+        }
+
+        if (player.tickCount % 3 == 0) {
+            syncCoreStateToClient(player, false);
         }
     }
 
@@ -254,7 +460,9 @@ public class AstroFlightHandler {
         }
     }
 
-    private static void handleDetainerWarpRam(ServerLevel level, Player player, Vec3 velocity) {
+    private static void handleDetainerWarpRam(ServerLevel level, ServerPlayer player, Vec3 velocity) {
+        if (isCoreOverheated(player)) return;
+
         long gameTime = level.getGameTime();
         Map<UUID, Long> cooldowns = DETAINER_RAM_COOLDOWNS.computeIfAbsent(player.getUUID(), id -> new HashMap<>());
         cooldowns.entrySet().removeIf(entry -> gameTime - entry.getValue() > 40L);
@@ -301,12 +509,17 @@ public class AstroFlightHandler {
             level.sendParticles(spark, hitPos.x, hitPos.y, hitPos.z, 26, 0.55, 0.55, 0.55, 0.28);
             level.sendParticles(ParticleTypes.FLAME, hitPos.x, hitPos.y, hitPos.z, 18, 0.50, 0.50, 0.50, 0.22);
             level.sendParticles(ParticleTypes.EXPLOSION, hitPos.x, hitPos.y, hitPos.z, 2, 0.35, 0.35, 0.35, 0.02);
+
+            consumeCoreEnergy(player, COST_WARP_RAM_PER_HIT, false);
             hitAny = true;
+            if (isCoreOverheated(player)) {
+                break;
+            }
         }
 
         if (hitAny) {
             playDetainerWarpRamSound(level, impactCenter);
-            if (ModNetwork.CHANNEL != null && player instanceof ServerPlayer) {
+            if (ModNetwork.CHANNEL != null) {
                 ModNetwork.CHANNEL.send(
                         PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
                         new WarpShockwavePacket(impactCenter.x, impactCenter.y, impactCenter.z, 4.8F, 10, true)
@@ -323,11 +536,7 @@ public class AstroFlightHandler {
         level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.TRIDENT_THUNDER, SoundSource.PLAYERS, 1.30F, 0.65F);
     }
 
-    /**
-     * Triggers the landing shockwave ONLY when descending at least 15.0 blocks from peak airborne altitude
-     * while Alt Acceleration Mode is active (ignores normal jumps, walking off ledges, or < 15-block drops).
-     */
-    private static void checkLandingShockwave(ServerLevel level, Player player, boolean accelMode) {
+    private static void checkLandingShockwave(ServerLevel level, ServerPlayer player, boolean accelMode) {
         var data = player.getPersistentData();
         int lastWaveTick = data.getInt("astrotech_last_wave_tick");
         boolean onCooldown = (player.tickCount - lastWaveTick) < WARP_SHOCKWAVE_COOLDOWN_TICKS;
@@ -360,8 +569,10 @@ public class AstroFlightHandler {
                 data.putBoolean("astrotech_had_boost_airborne", false);
                 data.putDouble("astrotech_peak_y", currentY);
 
-                if (accelMode && hadBoostAirborne && dropBlocks >= WARP_LANDING_MIN_DROP_BLOCKS && !onCooldown) {
+                if (accelMode && hadBoostAirborne && !isCoreOverheated(player)
+                        && dropBlocks >= WARP_LANDING_MIN_DROP_BLOCKS && !onCooldown) {
                     detonateWarpShockwave(level, player, player.getX(), currentY + 0.08, player.getZ());
+                    consumeCoreEnergy(player, COST_LANDING_SHOCKWAVE, false);
                 }
             } else {
                 data.putDouble("astrotech_peak_y", currentY);

@@ -24,5 +24,7 @@ public class ModNetwork {
                 BoostStatePacket::encode, BoostStatePacket::decode, BoostStatePacket::handle);
         CHANNEL.registerMessage(id++, WarpShockwavePacket.class,
                 WarpShockwavePacket::encode, WarpShockwavePacket::decode, WarpShockwavePacket::handle);
+        CHANNEL.registerMessage(id++, CoreStatePacket.class,
+                CoreStatePacket::encode, CoreStatePacket::decode, CoreStatePacket::handle);
     }
 }

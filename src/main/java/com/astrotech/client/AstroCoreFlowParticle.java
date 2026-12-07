@@ -23,10 +23,11 @@ public class AstroCoreFlowParticle extends TextureSheetParticle {
     private final double angularSpeed;
     private final double radialSpeed;
     private final double axialDrift;
+    private final float baseAlpha;
 
     public AstroCoreFlowParticle(ClientLevel level, Player owner,
                                  double initAngle, double initRadius, double initAxialOffset,
-                                 boolean accelMode, SpriteSet sprites) {
+                                 boolean accelMode, float energyRatio, SpriteSet sprites) {
         super(level, owner.getX(), owner.getY() + 1.175, owner.getZ(), 0.0, 0.0, 0.0);
         this.owner = owner;
         this.sprites = sprites;
@@ -34,20 +35,21 @@ public class AstroCoreFlowParticle extends TextureSheetParticle {
         this.orbitRadius = initRadius;
         this.axialOffset = initAxialOffset;
 
-        // Swirl around the core perimeter and gently drift outward/around the chest vicinity
+        float powerScale = 0.45F + 0.55F * Mth.clamp(energyRatio, 0.0F, 1.0F);
         double dirSign = this.random.nextBoolean() ? 1.0 : -1.0;
-        this.angularSpeed = dirSign * ((accelMode ? 0.34 : 0.20) + this.random.nextDouble() * 0.12);
-        this.radialSpeed = (accelMode ? 0.008 : 0.004) + this.random.nextDouble() * 0.004;
+        this.angularSpeed = dirSign * ((accelMode ? 0.34 : 0.20) + this.random.nextDouble() * 0.12) * powerScale;
+        this.radialSpeed = ((accelMode ? 0.008 : 0.004) + this.random.nextDouble() * 0.004) * powerScale;
         this.axialDrift = (this.random.nextDouble() - 0.5) * 0.008;
+        this.baseAlpha = 0.40F + 0.52F * Mth.clamp(energyRatio, 0.0F, 1.0F);
 
         this.friction = 1.0F;
         this.gravity = 0.0F;
         this.hasPhysics = false;
-        this.quadSize = 0.052F + this.random.nextFloat() * 0.028F;
+        this.quadSize = (0.042F + 0.014F * powerScale) + this.random.nextFloat() * 0.024F;
         this.lifetime = accelMode ? (9 + this.random.nextInt(5)) : (11 + this.random.nextInt(5));
         this.rCol = 1.0F;
-        this.gCol = 0.74F + this.random.nextFloat() * 0.22F;
-        this.bCol = 0.20F;
+        this.gCol = 0.52F + 0.28F * powerScale + this.random.nextFloat() * 0.14F;
+        this.bCol = 0.12F + 0.10F * powerScale;
 
         updatePositionAroundCore(1.0F);
         this.xo = this.x;
@@ -82,7 +84,8 @@ public class AstroCoreFlowParticle extends TextureSheetParticle {
         this.zo = this.z;
 
         if (this.age++ >= this.lifetime || this.owner == null || !this.owner.isAlive()
-                || !AstroFlightHandler.isWearingSuit(this.owner)) {
+                || !AstroFlightHandler.isWearingSuit(this.owner)
+                || AstroFlightHandler.isCoreOverheated(this.owner)) {
             this.remove();
             return;
         }
@@ -102,9 +105,9 @@ public class AstroCoreFlowParticle extends TextureSheetParticle {
 
         float lifeRatio = (float) this.age / (float) this.lifetime;
         if (lifeRatio < 0.18F) {
-            this.alpha = (lifeRatio / 0.18F) * 0.92F;
+            this.alpha = (lifeRatio / 0.18F) * this.baseAlpha;
         } else {
-            this.alpha = (1.0F - (lifeRatio - 0.18F) / 0.82F) * 0.92F;
+            this.alpha = (1.0F - (lifeRatio - 0.18F) / 0.82F) * this.baseAlpha;
         }
     }
 

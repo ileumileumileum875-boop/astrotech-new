@@ -125,7 +125,7 @@ public class AstroFlightHandler {
 
         if (moveDir.lengthSqr() > 1.0E-4) {
             moveDir = moveDir.normalize();
-            player.setDeltaMovement(moveDir.scale(1.35));
+            player.setDeltaMovement(moveDir.scale(3.8));
             player.hurtMarked = true;
         }
     }

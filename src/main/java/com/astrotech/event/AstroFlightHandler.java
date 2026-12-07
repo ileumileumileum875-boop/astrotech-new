@@ -6,28 +6,38 @@ import com.astrotech.init.ModParticles;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
+import java.util.List;
+import java.util.Optional;
+
 @Mod.EventBusSubscriber(modid = AstroTechMod.MODID)
 public class AstroFlightHandler {
+
+    // 500 HP Warden / (5.0 sec * 20 ticks/sec) = 5.0 damage per tick (100 DPS)
+    public static final float EAR_LASER_DAMAGE_PER_TICK = 5.0F;
+    public static final double EAR_LASER_RANGE = 64.0;
 
     public static boolean isWearingSuit(Player player) {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
     }
 
-    /**
-     * Exact world-space dead-center of the back anti-gravity disc's rear face.
-     * In astro_suit.geo.json:
-     * - Y center = 18.5 / 16.0 = 1.15625 blocks above player Y (adjusted when crouching)
-     * - Z back face of hub/energy disc = 8.96 / 16.0 = 0.56 blocks behind player body center
-     */
     public static Vec3 getExactWheelDiscCenter(Player player) {
         float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
         Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
@@ -41,6 +51,52 @@ public class AstroFlightHandler {
         Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
         double yOffset = player.isCrouching() ? 0.98 : 1.175;
         return new Vec3(player.getX(), player.getY() + yOffset, player.getZ()).add(forward.scale(0.26));
+    }
+
+    public static class LaserRayResult {
+        public final Vec3 hitPos;
+        public final Entity hitEntity;
+
+        public LaserRayResult(Vec3 hitPos, Entity hitEntity) {
+            this.hitPos = hitPos;
+            this.hitEntity = hitEntity;
+        }
+    }
+
+    public static LaserRayResult traceEarLaser(Player player, float partialTicks) {
+        Level level = player.level();
+        Vec3 eyePos = player.getEyePosition(partialTicks);
+        Vec3 lookVec = player.getViewVector(partialTicks).normalize();
+        Vec3 endPos = eyePos.add(lookVec.scale(EAR_LASER_RANGE));
+
+        BlockHitResult blockHit = level.clip(new ClipContext(
+                eyePos, endPos, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        Vec3 closestHitPos = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : endPos;
+        double closestDistSqr = eyePos.distanceToSqr(closestHitPos);
+        Entity closestEntity = null;
+
+        AABB searchBox = player.getBoundingBox().expandTowards(lookVec.scale(EAR_LASER_RANGE)).inflate(1.2);
+        List<Entity> candidates = level.getEntities(player, searchBox,
+                e -> e.isPickable() && e.isAlive() && !e.isSpectator() && e != player.getVehicle());
+
+        for (Entity candidate : candidates) {
+            AABB entityBox = candidate.getBoundingBox().inflate(0.42);
+            Optional<Vec3> clipPt = entityBox.clip(eyePos, closestHitPos);
+            if (entityBox.contains(eyePos)) {
+                closestEntity = candidate;
+                closestHitPos = eyePos;
+                closestDistSqr = 0.0;
+            } else if (clipPt.isPresent()) {
+                double dSqr = eyePos.distanceToSqr(clipPt.get());
+                if (dSqr < closestDistSqr) {
+                    closestDistSqr = dSqr;
+                    closestHitPos = clipPt.get();
+                    closestEntity = candidate;
+                }
+            }
+        }
+
+        return new LaserRayResult(closestHitPos, closestEntity);
     }
 
     @SubscribeEvent
@@ -61,6 +117,7 @@ public class AstroFlightHandler {
             player.fallDistance = 0.0F;
 
             boolean accelMode = player.getPersistentData().getBoolean("astrotech_boost");
+            boolean laserFiring = player.getPersistentData().getBoolean("astrotech_laser");
 
             if (player.getAbilities().flying && accelMode) {
                 applySmooth25xZeroInertiaFlight(player);
@@ -68,16 +125,70 @@ public class AstroFlightHandler {
 
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
                 spawnCoreOnlyParticles(serverLevel, player, accelMode);
+                if (laserFiring) {
+                    processEarLaserServerTick(serverLevel, player);
+                }
             }
         } else {
             if (!player.isCreative() && !player.isSpectator() && player.getAbilities().mayfly) {
                 player.getAbilities().mayfly = false;
                 player.getAbilities().flying = false;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
+                player.getPersistentData().putBoolean("astrotech_laser", false);
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
                 }
             }
+        }
+    }
+
+    private static void processEarLaserServerTick(ServerLevel level, Player player) {
+        try {
+            LaserRayResult hit = traceEarLaser(player, 1.0F);
+            Vec3 hitPos = hit.hitPos;
+
+            // Rapid laser hum / buzz sound ("드르르르륵")
+            if (player.tickCount % 2 == 0) {
+                level.playSound(null, player.getX(), player.getY() + 1.4, player.getZ(),
+                        SoundEvents.BEACON_AMBIENT, SoundSource.PLAYERS, 0.55F, 1.95F);
+            }
+
+            if (hit.hitEntity != null) {
+                Entity target = hit.hitEntity;
+                Vec3 prevMotion = target.getDeltaMovement();
+
+                // Remove invulnerability frames BEFORE & AFTER hit so laser shreds every single tick (20 hits/sec)!
+                target.invulnerableTime = 0;
+                if (target instanceof LivingEntity living) {
+                    living.invulnerableTime = 0;
+                }
+
+                boolean damaged = target.hurt(player.damageSources().indirectMagic(player, player), EAR_LASER_DAMAGE_PER_TICK);
+
+                target.invulnerableTime = 0;
+                if (target instanceof LivingEntity living) {
+                    living.invulnerableTime = 0;
+                }
+
+                // Prevent excessive knockback launch so target stays locked inside the continuous beam
+                if (damaged) {
+                    target.setDeltaMovement(prevMotion.x * 0.45, Math.min(prevMotion.y, 0.12), prevMotion.z * 0.45);
+                    target.hurtMarked = true;
+
+                    if (player.tickCount % 2 == 0) {
+                        level.playSound(null, hitPos.x, hitPos.y, hitPos.z,
+                                SoundEvents.GENERIC_BURN, SoundSource.PLAYERS, 0.45F, 1.85F);
+                    }
+                }
+            }
+
+            // Spawn glowing orange-gold impact sparks at the laser hit point
+            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                    ? ModParticles.ASTRO_SPARK.get()
+                    : ParticleTypes.FLAME;
+            level.sendParticles(spark, hitPos.x, hitPos.y, hitPos.z, 4, 0.12, 0.12, 0.12, 0.08);
+            level.sendParticles(ParticleTypes.FLAME, hitPos.x, hitPos.y, hitPos.z, 2, 0.08, 0.08, 0.08, 0.04);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -141,7 +252,6 @@ public class AstroFlightHandler {
             Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
             Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
 
-            // Front chest core sparks only (hovering tightly near the front core)
             Vec3 corePos = getCoreCenterPos(player);
             int coreCount = accelMode ? 5 : 2;
             for (int i = 0; i < coreCount; i++) {

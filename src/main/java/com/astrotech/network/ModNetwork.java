@@ -22,5 +22,7 @@ public class ModNetwork {
         int id = 0;
         CHANNEL.registerMessage(id++, BoostStatePacket.class,
                 BoostStatePacket::encode, BoostStatePacket::decode, BoostStatePacket::handle);
+        CHANNEL.registerMessage(id++, LaserStatePacket.class,
+                LaserStatePacket::encode, LaserStatePacket::decode, LaserStatePacket::handle);
     }
 }

@@ -4,6 +4,7 @@ import com.astrotech.AstroTechMod;
 import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.init.ModParticles;
 import com.astrotech.network.BoostStatePacket;
+import com.astrotech.network.LaserStatePacket;
 import com.astrotech.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
@@ -48,6 +49,7 @@ public class ClientEvents {
         private static boolean accelMode = false;
         private static boolean prevAltPressed = false;
         private static boolean lastSyncedState = false;
+        private static boolean lastSyncedLaserState = false;
         private static Vec3 prevWheelCenter = null;
 
         @SubscribeEvent
@@ -67,16 +69,26 @@ public class ClientEvents {
                 prevAltPressed = false;
                 prevWheelCenter = null;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
+                player.getPersistentData().putBoolean("astrotech_laser", false);
+                if (lastSyncedLaserState && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
+                    lastSyncedLaserState = false;
+                    try {
+                        ModNetwork.CHANNEL.sendToServer(new LaserStatePacket(false));
+                    } catch (Throwable ignored) {
+                    }
+                }
                 return;
             }
 
             boolean altCurrentlyDown = false;
             boolean spaceDown = false;
+            boolean rFiringDown = false;
             if (mc.screen == null && mc.getWindow() != null) {
                 long window = mc.getWindow().getWindow();
                 altCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_ALT)
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_ALT);
                 spaceDown = mc.options.keyJump.isDown();
+                rFiringDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_R);
             }
 
             if (altCurrentlyDown && !prevAltPressed) {
@@ -99,11 +111,20 @@ public class ClientEvents {
 
             player.getPersistentData().putBoolean("astrotech_boost", accelMode);
             player.getPersistentData().putBoolean("astrotech_up", spaceDown);
+            player.getPersistentData().putBoolean("astrotech_laser", rFiringDown);
 
             if (accelMode != lastSyncedState && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
                 lastSyncedState = accelMode;
                 try {
                     ModNetwork.CHANNEL.sendToServer(new BoostStatePacket(accelMode));
+                } catch (Throwable ignored) {
+                }
+            }
+
+            if (rFiringDown != lastSyncedLaserState && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
+                lastSyncedLaserState = rFiringDown;
+                try {
+                    ModNetwork.CHANNEL.sendToServer(new LaserStatePacket(rFiringDown));
                 } catch (Throwable ignored) {
                 }
             }
@@ -124,7 +145,6 @@ public class ClientEvents {
                 Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
                 RandomSource rand = player.getRandom();
 
-                // 1) Dead-center short streak particle on the anti-gravity disc + trail line when moving
                 if (ModParticles.ASTRO_STREAK.isPresent()) {
                     level.addParticle(ModParticles.ASTRO_STREAK.get(),
                             wheelCenter.x, wheelCenter.y, wheelCenter.z,
@@ -145,8 +165,6 @@ public class ClientEvents {
                     }
                 }
 
-                // 2) Multi-layered wide sweeping orange orbital energy ribbons wrapping AROUND the wheel
-                //    (radius 0.98..1.44 blocks -> clearly visible outside the 0.99-block wheel rim from front & rear!)
                 if (ModParticles.ASTRO_ORBIT.isPresent()) {
                     int ribbonCount = accelMode ? 2 : 1;
                     int interval = accelMode ? 2 : 4;
@@ -167,7 +185,6 @@ public class ClientEvents {
                     }
                 }
 
-                // 3) Glowing orange-gold ember sparks riding along the orbital energy streams
                 if (ModParticles.ASTRO_EMBER.isPresent()) {
                     int emberCount = accelMode ? 3 : 1;
                     for (int e = 0; e < emberCount; e++) {

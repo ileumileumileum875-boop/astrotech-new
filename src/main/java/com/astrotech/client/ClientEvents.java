@@ -8,9 +8,13 @@ import com.astrotech.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterParticleProvidersEvent;
 import net.minecraftforge.event.TickEvent;
@@ -30,6 +34,9 @@ public class ClientEvents {
             if (ModParticles.ASTRO_STREAK.isPresent()) {
                 event.registerSpriteSet(ModParticles.ASTRO_STREAK.get(), AstroStreakParticle.Provider::new);
             }
+            if (ModParticles.ASTRO_ORBIT.isPresent()) {
+                event.registerSpriteSet(ModParticles.ASTRO_ORBIT.get(), AstroOrbitParticle.Provider::new);
+            }
         }
     }
 
@@ -38,18 +45,24 @@ public class ClientEvents {
         private static boolean accelMode = false;
         private static boolean prevAltPressed = false;
         private static boolean lastSyncedState = false;
+        private static Vec3 prevWheelCenter = null;
 
         @SubscribeEvent
         public static void onClientTick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
             Minecraft mc = Minecraft.getInstance();
             Player player = mc.player;
-            if (player == null) return;
+            ClientLevel level = mc.level;
+            if (player == null || level == null) {
+                prevWheelCenter = null;
+                return;
+            }
 
             boolean wearing = AstroFlightHandler.isWearingSuit(player);
             if (!wearing) {
                 accelMode = false;
                 prevAltPressed = false;
+                prevWheelCenter = null;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 return;
             }
@@ -90,6 +103,71 @@ public class ClientEvents {
                     ModNetwork.CHANNEL.sendToServer(new BoostStatePacket(accelMode));
                 } catch (Throwable ignored) {
                 }
+            }
+
+            // Anti-gravity device particles ONLY spawn when airborne/flying in mid-air!
+            if (player.getAbilities().flying) {
+                spawnAirborneWheelParticles(level, player, accelMode);
+            } else {
+                prevWheelCenter = null;
+            }
+        }
+
+        private static void spawnAirborneWheelParticles(ClientLevel level, Player player, boolean accelMode) {
+            try {
+                Vec3 wheelCenter = AstroFlightHandler.getExactWheelDiscCenter(player);
+                float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
+                Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
+                Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
+                RandomSource rand = player.getRandom();
+
+                // 1) Dead-center shorter streak particle on the anti-gravity disc (zero parallax offset!)
+                if (ModParticles.ASTRO_STREAK.isPresent()) {
+                    level.addParticle(ModParticles.ASTRO_STREAK.get(),
+                            wheelCenter.x, wheelCenter.y, wheelCenter.z,
+                            0.0, 0.0, 0.0);
+
+                    // Continuous trail line extending directly from the exact center of the disc when moving
+                    if (prevWheelCenter != null) {
+                        double dist = wheelCenter.distanceTo(prevWheelCenter);
+                        if (dist > 0.025 && dist < 8.0) {
+                            int steps = Math.min(20, Math.max(2, (int) (dist * 12.0)));
+                            for (int s = 1; s <= steps; s++) {
+                                double t = (double) s / (double) steps;
+                                Vec3 linePt = prevWheelCenter.lerp(wheelCenter, t);
+                                level.addParticle(ModParticles.ASTRO_STREAK.get(),
+                                        linePt.x, linePt.y, linePt.z,
+                                        0.0, 0.0, 0.0);
+                            }
+                        }
+                    }
+                }
+
+                // 2) Astro Duchess-style orbiting plasma particles revolving around the spinning anti-gravity disc
+                if (ModParticles.ASTRO_ORBIT.isPresent()) {
+                    int spawnCount = accelMode ? 3 : 1;
+                    if (accelMode || player.tickCount % 2 == 0) {
+                        for (int i = 0; i < spawnCount; i++) {
+                            double initAngle = rand.nextDouble() * Math.PI * 2.0;
+                            // Orbit within the glowing orange energy band & outer rim (0.30 to 0.72 blocks radius)
+                            double radius = 0.30 + rand.nextDouble() * 0.42;
+                            // Slight front/back depth offset around the disc plane (-0.04 to +0.06 blocks)
+                            double depthOffset = (rand.nextDouble() - 0.4) * 0.10;
+
+                            Vec3 radial = right.scale(Math.cos(initAngle) * radius)
+                                    .add(0.0, Math.sin(initAngle) * radius, 0.0);
+                            Vec3 spawnPos = wheelCenter.add(radial).subtract(forward.scale(depthOffset));
+
+                            // Pass (initAngle, radius, depthOffset) in velocity channels for AstroOrbitParticle
+                            level.addParticle(ModParticles.ASTRO_ORBIT.get(),
+                                    spawnPos.x, spawnPos.y, spawnPos.z,
+                                    initAngle, radius, depthOffset);
+                        }
+                    }
+                }
+
+                prevWheelCenter = wheelCenter;
+            } catch (Throwable ignored) {
             }
         }
     }

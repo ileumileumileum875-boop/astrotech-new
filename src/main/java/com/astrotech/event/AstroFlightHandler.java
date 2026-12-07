@@ -22,16 +22,25 @@ public class AstroFlightHandler {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
     }
 
-    public static Vec3 getWheelCenterPos(Player player) {
+    /**
+     * Exact world-space dead-center of the back anti-gravity disc's rear face.
+     * In astro_suit.geo.json:
+     * - Y center = 18.5 / 16.0 = 1.15625 blocks above player Y (adjusted when crouching)
+     * - Z back face of hub/energy disc = 8.96 / 16.0 = 0.56 blocks behind player body center
+     */
+    public static Vec3 getExactWheelDiscCenter(Player player) {
         float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
         Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
-        return new Vec3(player.getX(), player.getY() + 1.15, player.getZ()).subtract(forward.scale(0.48));
+        double yOffset = player.isCrouching() ? 0.96 : 1.15625;
+        double backDist = player.isCrouching() ? 0.62 : 0.56;
+        return new Vec3(player.getX(), player.getY() + yOffset, player.getZ()).subtract(forward.scale(backDist));
     }
 
     public static Vec3 getCoreCenterPos(Player player) {
         float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
         Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
-        return new Vec3(player.getX(), player.getY() + 1.15, player.getZ()).add(forward.scale(0.28));
+        double yOffset = player.isCrouching() ? 0.96 : 1.15625;
+        return new Vec3(player.getX(), player.getY() + yOffset, player.getZ()).add(forward.scale(0.28));
     }
 
     @SubscribeEvent
@@ -58,7 +67,7 @@ public class AstroFlightHandler {
             }
 
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                spawnSuitParticles(serverLevel, player, accelMode);
+                spawnCoreOnlyParticles(serverLevel, player, accelMode);
             }
         } else {
             if (!player.isCreative() && !player.isSpectator() && player.getAbilities().mayfly) {
@@ -121,14 +130,10 @@ public class AstroFlightHandler {
         }
     }
 
-    private static void spawnSuitParticles(ServerLevel level, Player player, boolean accelMode) {
+    private static void spawnCoreOnlyParticles(ServerLevel level, Player player, boolean accelMode) {
         try {
             ParticleOptions coreSpark = ModParticles.ASTRO_SPARK.isPresent()
                     ? ModParticles.ASTRO_SPARK.get()
-                    : ParticleTypes.FLAME;
-
-            ParticleOptions wheelStreak = ModParticles.ASTRO_STREAK.isPresent()
-                    ? ModParticles.ASTRO_STREAK.get()
                     : ParticleTypes.FLAME;
 
             RandomSource rand = player.getRandom();
@@ -136,6 +141,7 @@ public class AstroFlightHandler {
             Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
             Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
 
+            // Front chest core sparks only (hovering tightly near the front core)
             Vec3 corePos = getCoreCenterPos(player);
             int coreCount = accelMode ? 5 : 2;
             for (int i = 0; i < coreCount; i++) {
@@ -150,49 +156,6 @@ public class AstroFlightHandler {
                         (rand.nextDouble() - 0.5) * 0.015,
                         0.005);
             }
-
-            Vec3 wheelCenter = getWheelCenterPos(player);
-            double wheelSpeed = accelMode ? 0.85 : 0.28;
-            double wheelAngle = -(player.tickCount * wheelSpeed);
-
-            int hubPoints = accelMode ? 6 : 4;
-            double hubRadius = accelMode ? 0.10 : 0.07;
-            for (int i = 0; i < hubPoints; i++) {
-                double a = wheelAngle + (i * (Math.PI * 2.0 / hubPoints));
-                Vec3 radial = right.scale(Math.cos(a) * hubRadius).add(0.0, Math.sin(a) * hubRadius, 0.0);
-                Vec3 sp = wheelCenter.add(radial);
-                Vec3 tangent = right.scale(-Math.sin(a) * 0.03).add(0.0, Math.cos(a) * 0.03, 0.0);
-                level.sendParticles(wheelStreak,
-                        sp.x, sp.y, sp.z, 1,
-                        tangent.x, tangent.y, tangent.z,
-                        0.01);
-            }
-
-            double prevX = player.getPersistentData().getDouble("astrotech_prev_wx");
-            double prevY = player.getPersistentData().getDouble("astrotech_prev_wy");
-            double prevZ = player.getPersistentData().getDouble("astrotech_prev_wz");
-            boolean hasPrev = player.getPersistentData().getBoolean("astrotech_has_prev_w");
-
-            if (hasPrev) {
-                Vec3 prevPos = new Vec3(prevX, prevY, prevZ);
-                double dist = wheelCenter.distanceTo(prevPos);
-                if (dist > 0.02 && dist < 8.0) {
-                    int steps = Math.min(24, Math.max(3, (int) (dist * 14.0)));
-                    for (int s = 0; s <= steps; s++) {
-                        double t = (double) s / (double) steps;
-                        Vec3 linePt = prevPos.lerp(wheelCenter, t);
-                        level.sendParticles(wheelStreak,
-                                linePt.x, linePt.y, linePt.z, 1,
-                                0.0, 0.0, 0.0,
-                                0.0);
-                    }
-                }
-            }
-
-            player.getPersistentData().putDouble("astrotech_prev_wx", wheelCenter.x);
-            player.getPersistentData().putDouble("astrotech_prev_wy", wheelCenter.y);
-            player.getPersistentData().putDouble("astrotech_prev_wz", wheelCenter.z);
-            player.getPersistentData().putBoolean("astrotech_has_prev_w", true);
         } catch (Throwable ignored) {
         }
     }

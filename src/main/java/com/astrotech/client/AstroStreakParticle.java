@@ -17,20 +17,21 @@ public class AstroStreakParticle extends TextureSheetParticle {
                                   double xd, double yd, double zd, SpriteSet sprites) {
         super(level, x, y, z, xd, yd, zd);
         this.sprites = sprites;
-        this.friction = 0.82F;
+        this.friction = 0.80F;
         this.gravity = 0.0F;
         this.hasPhysics = false;
         this.xd = xd;
         this.yd = yd;
         this.zd = zd;
-        this.quadSize = 0.16F + this.random.nextFloat() * 0.06F;
-        this.lifetime = 9 + this.random.nextInt(5);
+        // Shorter & more compact size at the exact center of the anti-gravity disc
+        this.quadSize = 0.085F + this.random.nextFloat() * 0.030F;
+        this.lifetime = 7 + this.random.nextInt(4);
         this.rCol = 1.0F;
         this.gCol = 0.78F + this.random.nextFloat() * 0.20F;
         this.bCol = 0.25F;
         this.roll = this.random.nextFloat() * ((float) (Math.PI * 2.0));
         this.oRoll = this.roll;
-        this.spinRate = 0.45F + this.random.nextFloat() * 0.35F;
+        this.spinRate = 0.42F + this.random.nextFloat() * 0.28F;
 
         if (this.sprites != null) {
             try {

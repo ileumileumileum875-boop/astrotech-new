@@ -67,7 +67,6 @@ public class ClientEvents {
             if (mc.player != null && AstroFlightHandler.isWearingSuit(mc.player)) {
                 // Prevent accidental block breaking / block placing when operating the Detainer Claw Arms
                 if (event.isAttack() || event.isUseItem()) {
-                    event.setSwingHand(false);
                     event.setCanceled(true);
                 }
             }

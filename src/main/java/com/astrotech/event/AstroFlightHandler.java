@@ -90,7 +90,7 @@ public class AstroFlightHandler {
         Vec3 aimForward = new Vec3(-Mth.sin(aimYawRad), 0.0, Mth.cos(aimYawRad)).normalize();
         Vec3 aimRight = new Vec3(-aimForward.z, 0.0, aimForward.x);
 
-        // Local offset from arm base [±2.9, 21.2, 4.55] to claw emitter [±10.6, 34.6, 1.05]:
+        // Local offset from arm base [+/-2.9, 21.2, 4.55] to claw emitter [+/-10.6, 34.6, 1.05]:
         // lateral = 7.7/16 = 0.481, up = 13.4/16 = 0.8375, forward = 3.5/16 = 0.219
         double localSide = sideSign * 0.48125;
         double localUp = 0.8375;

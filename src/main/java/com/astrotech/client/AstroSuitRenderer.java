@@ -8,35 +8,13 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
-import software.bernie.geckolib.cache.object.BakedGeoModel;
 import software.bernie.geckolib.cache.object.GeoBone;
 import software.bernie.geckolib.renderer.GeoArmorRenderer;
 
 public class AstroSuitRenderer extends GeoArmorRenderer<AstroSuitItem> {
     public AstroSuitRenderer() {
         super(new AstroSuitModel());
-    }
-
-    @Override
-    protected void applyBoneVisibilityBySlot(EquipmentSlot currentSlot) {
-        super.applyBoneVisibilityBySlot(currentSlot);
-        if (currentSlot == EquipmentSlot.CHEST && this.headBone != null) {
-            setBoneVisible(this.headBone, true);
-        }
-    }
-
-    @Override
-    public void preRender(PoseStack poseStack, AstroSuitItem animatable, BakedGeoModel model,
-                          MultiBufferSource bufferSource, VertexConsumer buffer, boolean isReRender,
-                          float partialTick, int packedLight, int packedOverlay,
-                          float red, float green, float blue, float alpha) {
-        if (this.headBone != null) {
-            this.headBone.setHidden(false);
-        }
-        super.preRender(poseStack, animatable, model, bufferSource, buffer, isReRender,
-                partialTick, packedLight, packedOverlay, red, green, blue, alpha);
     }
 
     @Override

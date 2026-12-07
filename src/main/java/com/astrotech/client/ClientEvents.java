@@ -6,11 +6,14 @@ import com.astrotech.init.ModParticles;
 import com.astrotech.network.BoostStatePacket;
 import com.astrotech.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
@@ -18,6 +21,8 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ComputeFovModifierEvent;
 import net.minecraftforge.client.event.RegisterParticleProvidersEvent;
+import net.minecraftforge.client.event.RenderPlayerEvent;
+import net.minecraftforge.client.event.ViewportEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -49,9 +54,17 @@ public class ClientEvents {
         private static boolean accelMode = false;
         private static boolean prevAltPressed = false;
         private static boolean lastSyncedBoostState = false;
+
         private static float currentWarpFovBonus = 0.0F;
+        private static float currentCameraRoll = 0.0F;
+        private static float currentCameraPitchTilt = 0.0F;
+        private static float currentBodyLean = 0.0F;
+        private static float currentBodyBank = 0.0F;
+        private static boolean didPushPlayerFlightPose = false;
+
         private static Vec3 prevWheelCenter = null;
 
+        // 1) Dynamic FOV expansion during high-speed flight
         @SubscribeEvent
         public static void onComputeFovModifier(ComputeFovModifierEvent event) {
             Player player = event.getPlayer();
@@ -61,15 +74,101 @@ public class ClientEvents {
             }
 
             boolean boostActive = player.getPersistentData().getBoolean("astrotech_boost");
-            boolean isFlyingFast = boostActive && player.getAbilities().flying
-                    && (Math.abs(player.zza) > 0.05F || Math.abs(player.xxa) > 0.05F
-                        || player.getPersistentData().getBoolean("astrotech_up") || player.isShiftKeyDown());
+            boolean isFlying = player.getAbilities().flying;
+            double speed = player.getDeltaMovement().length();
 
-            float targetBonus = isFlyingFast ? 0.28F : (boostActive ? 0.07F : 0.0F);
-            currentWarpFovBonus = Mth.lerp(0.18F, currentWarpFovBonus, targetBonus);
+            float targetBonus = 0.0F;
+            if (isFlying && speed > 0.25) {
+                if (boostActive) {
+                    targetBonus = (float) Mth.clamp((speed / AstroFlightHandler.WARP_ACCEL_MAX_SPEED) * 0.26, 0.06, 0.26);
+                } else {
+                    targetBonus = 0.07F;
+                }
+            } else if (boostActive) {
+                targetBonus = 0.04F;
+            }
 
+            currentWarpFovBonus = Mth.lerp(0.16F, currentWarpFovBonus, targetBonus);
             if (currentWarpFovBonus > 0.001F) {
                 event.setNewFovModifier(event.getFovModifier() + currentWarpFovBonus);
+            }
+        }
+
+        // 2a) First-person camera banking (roll on strafe + subtle pitch dive on warp thrust)
+        @SubscribeEvent
+        public static void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+            Minecraft mc = Minecraft.getInstance();
+            Player player = mc.player;
+            if (player == null || !AstroFlightHandler.isWearingSuit(player) || !player.getAbilities().flying) {
+                currentCameraRoll = Mth.lerp(0.18F, currentCameraRoll, 0.0F);
+                currentCameraPitchTilt = Mth.lerp(0.18F, currentCameraPitchTilt, 0.0F);
+                if (Math.abs(currentCameraRoll) > 0.02F) {
+                    event.setRoll(event.getRoll() + currentCameraRoll);
+                }
+                if (Math.abs(currentCameraPitchTilt) > 0.02F) {
+                    event.setPitch(event.getPitch() + currentCameraPitchTilt);
+                }
+                return;
+            }
+
+            boolean boostActive = player.getPersistentData().getBoolean("astrotech_boost");
+            float maxRoll = boostActive ? 11.5F : 5.5F;
+            // Strafing left (xxa > 0) rolls camera left (-roll); strafing right (xxa < 0) rolls right (+roll)
+            float targetRoll = -Mth.clamp(player.xxa, -1.0F, 1.0F) * maxRoll;
+            float targetPitchTilt = (boostActive && player.zza > 0.1F) ? 2.2F : 0.0F;
+
+            currentCameraRoll = Mth.lerp(0.15F, currentCameraRoll, targetRoll);
+            currentCameraPitchTilt = Mth.lerp(0.15F, currentCameraPitchTilt, targetPitchTilt);
+
+            event.setRoll(event.getRoll() + currentCameraRoll);
+            event.setPitch(event.getPitch() + currentCameraPitchTilt);
+        }
+
+        // 2b) Third-person dynamic flight posture lean & bank (F5 view)
+        @SubscribeEvent
+        public static void onRenderPlayerPre(RenderPlayerEvent.Pre event) {
+            didPushPlayerFlightPose = false;
+            Player player = event.getEntity();
+            if (player == null || !AstroFlightHandler.isWearingSuit(player) || !player.getAbilities().flying) {
+                return;
+            }
+
+            boolean boostActive = player.getPersistentData().getBoolean("astrotech_boost");
+            Vec3 vel = player.getDeltaMovement();
+            double horizSpeed = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
+
+            float targetLean = 0.0F;
+            float targetBank = 0.0F;
+            if (horizSpeed > 0.12) {
+                float speedRatio = (float) Mth.clamp(horizSpeed / (boostActive ? AstroFlightHandler.WARP_ACCEL_MAX_SPEED : AstroFlightHandler.NORMAL_ASTRO_FLIGHT_SPEED), 0.0, 1.0);
+                targetLean = speedRatio * (boostActive ? 30.0F : 14.0F);
+                targetBank = -Mth.clamp(player.xxa, -1.0F, 1.0F) * (boostActive ? 16.0F : 8.0F);
+            }
+
+            currentBodyLean = Mth.lerp(0.16F, currentBodyLean, targetLean);
+            currentBodyBank = Mth.lerp(0.16F, currentBodyBank, targetBank);
+
+            if (Math.abs(currentBodyLean) > 0.1F || Math.abs(currentBodyBank) > 0.1F) {
+                PoseStack poseStack = event.getPoseStack();
+                poseStack.pushPose();
+                didPushPlayerFlightPose = true;
+
+                float partialTick = event.getPartialTick();
+                float bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
+                poseStack.translate(0.0, 1.0, 0.0);
+                poseStack.mulPose(Axis.YP.rotationDegrees(-bodyYaw));
+                poseStack.mulPose(Axis.XP.rotationDegrees(currentBodyLean));
+                poseStack.mulPose(Axis.ZP.rotationDegrees(currentBodyBank));
+                poseStack.mulPose(Axis.YP.rotationDegrees(bodyYaw));
+                poseStack.translate(0.0, -1.0, 0.0);
+            }
+        }
+
+        @SubscribeEvent
+        public static void onRenderPlayerPost(RenderPlayerEvent.Post event) {
+            if (didPushPlayerFlightPose) {
+                event.getPoseStack().popPose();
+                didPushPlayerFlightPose = false;
             }
         }
 
@@ -89,6 +188,8 @@ public class ClientEvents {
                 accelMode = false;
                 prevAltPressed = false;
                 prevWheelCenter = null;
+                currentBodyLean = 0.0F;
+                currentBodyBank = 0.0F;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 return;
             }
@@ -103,20 +204,19 @@ public class ClientEvents {
                 spaceDown = mc.options.keyJump.isDown();
             }
 
-            // Alt Toggle Switch: Acceleration Mode
             if (altCurrentlyDown && !prevAltPressed) {
                 accelMode = !accelMode;
                 if (accelMode) {
-                    player.playSound(SoundEvents.BEACON_ACTIVATE, 0.7F, 1.6F);
+                    player.playSound(SoundEvents.BEACON_ACTIVATE, 0.75F, 1.65F);
                     player.displayClientMessage(
-                            Component.literal("⚡ 아스트로 가속 모드: ON (충돌·급강하 워프 충격파 활성)")
+                            Component.literal("⚡ 아스트로 워프 가속 모드: ON (착지·충돌 충격파 활성)")
                                     .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD),
                             true
                     );
                 } else {
-                    player.playSound(SoundEvents.BEACON_DEACTIVATE, 0.7F, 1.2F);
+                    player.playSound(SoundEvents.BEACON_DEACTIVATE, 0.75F, 1.20F);
                     player.displayClientMessage(
-                            Component.literal("아스트로 가속 모드: OFF").withStyle(ChatFormatting.GRAY),
+                            Component.literal("아스트로 워프 가속 모드: OFF").withStyle(ChatFormatting.GRAY),
                             true
                     );
                 }
@@ -134,14 +234,74 @@ public class ClientEvents {
                 }
             }
 
-            // 1) Spawn Core Spark particles right at the exact dead center of the chest core (zero server lag)
+            // 1) Dead-center chest core sparks
             spawnDeadCenterCoreParticles(level, player, accelMode);
 
-            // 2) Spawn anti-gravity wheel particles when flying in mid-air OR when standing with Alt Acceleration Mode ON
-            if (player.getAbilities().flying || accelMode) {
+            // 2) Active flight effects: wheel particles + warp slipstream + trailing wake rings + turbine audio
+            if (player.getAbilities().flying) {
                 spawnActiveWheelParticles(level, player, accelMode);
+                spawnWarpFlightEffectsAndSound(level, player, accelMode);
+            } else if (accelMode) {
+                spawnActiveWheelParticles(level, player, true);
             } else {
                 prevWheelCenter = null;
+            }
+        }
+
+        // 3 & 4) Continuous warp slipstream streaks, trailing 3D sonic wake rings & dynamic propulsion turbine audio
+        private static void spawnWarpFlightEffectsAndSound(ClientLevel level, Player player, boolean accelMode) {
+            try {
+                Vec3 vel = player.getDeltaMovement();
+                double speed = vel.length();
+                if (speed < 0.22) {
+                    return;
+                }
+
+                // 4) Anti-gravity propulsion turbine hum & wind rush scaled by speed
+                int soundInterval = accelMode ? 3 : 5;
+                if (player.tickCount % soundInterval == 0) {
+                    float speedRatio = (float) Mth.clamp(speed / AstroFlightHandler.WARP_ACCEL_MAX_SPEED, 0.0, 1.0);
+                    float turbinePitch = Mth.lerp(speedRatio, 0.85F, 1.85F);
+                    float turbineVol = Mth.lerp(speedRatio, 0.16F, 0.34F);
+                    level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                            SoundEvents.BEACON_AMBIENT, SoundSource.PLAYERS, turbineVol, turbinePitch, false);
+
+                    if (accelMode && speed > 1.35 && player.tickCount % 6 == 0) {
+                        level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                                SoundEvents.PHANTOM_FLAP, SoundSource.PLAYERS, 0.22F, 1.45F, false);
+                    }
+                }
+
+                // 3) High-speed Warp Acceleration visual trails (slipstream streaks + trailing 3D wake rings)
+                if (accelMode && speed > 1.15) {
+                    Vec3 dir = vel.normalize();
+                    Vec3 ref = Math.abs(dir.y) > 0.92 ? new Vec3(1.0, 0.0, 0.0) : new Vec3(0.0, 1.0, 0.0);
+                    Vec3 sideU = dir.cross(ref).normalize();
+                    Vec3 sideV = dir.cross(sideU).normalize();
+                    RandomSource rand = player.getRandom();
+
+                    // (a) Supersonic orange slipstream streaks rushing backward past the player's tunnel
+                    if (ModParticles.ASTRO_STREAK.isPresent()) {
+                        Vec3 centerAhead = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).add(dir.scale(2.8));
+                        for (int i = 0; i < 4; i++) {
+                            double ang = rand.nextDouble() * Math.PI * 2.0;
+                            double rad = 1.05 + rand.nextDouble() * 1.45;
+                            Vec3 radial = sideU.scale(Math.cos(ang) * rad).add(sideV.scale(Math.sin(ang) * rad));
+                            Vec3 pPos = centerAhead.add(radial);
+                            Vec3 pVel = dir.scale(-0.65 - rand.nextDouble() * 0.35);
+                            level.addParticle(ModParticles.ASTRO_STREAK.get(),
+                                    pPos.x, pPos.y, pPos.z,
+                                    pVel.x, pVel.y, pVel.z);
+                        }
+                    }
+
+                    // (b) Trailing 3D directional warp wake rings left behind in the flight path every 4 ticks
+                    if (player.tickCount % 4 == 0) {
+                        Vec3 wakePos = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).subtract(dir.scale(0.85));
+                        WarpShockwaveRenderer.spawnDirectionalWakeRing(wakePos, dir, 2.35F, 11);
+                    }
+                }
+            } catch (Throwable ignored) {
             }
         }
 
@@ -152,7 +312,6 @@ public class ClientEvents {
                 RandomSource rand = player.getRandom();
                 int count = accelMode ? 3 : 1;
                 for (int i = 0; i < count; i++) {
-                    // Tightly locked to the dead center of the core (max offset 0.032 blocks)
                     double ox = (rand.nextDouble() - 0.5) * 0.064;
                     double oy = (rand.nextDouble() - 0.5) * 0.064;
                     double oz = (rand.nextDouble() - 0.5) * 0.064;

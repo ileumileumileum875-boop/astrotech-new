@@ -12,7 +12,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -28,9 +27,11 @@ import java.util.List;
 @Mod.EventBusSubscriber(modid = AstroTechMod.MODID)
 public class AstroFlightHandler {
 
+    public static final double NORMAL_ASTRO_FLIGHT_SPEED = 1.15;
+    public static final double WARP_ACCEL_MAX_SPEED = 3.45;
     public static final double WARP_SHOCKWAVE_RADIUS = 7.5;
     public static final float WARP_SHOCKWAVE_DAMAGE = 28.0F;
-    public static final int WARP_SHOCKWAVE_COOLDOWN_TICKS = 12;
+    public static final int WARP_SHOCKWAVE_COOLDOWN_TICKS = 14;
 
     public static boolean isWearingSuit(Player player) {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
@@ -44,10 +45,6 @@ public class AstroFlightHandler {
         return new Vec3(player.getX(), player.getY() + yOffset, player.getZ()).subtract(forward.scale(backDist));
     }
 
-    /**
-     * Exact interpolated dead-center of the G-Man 3.0 chest core in world space.
-     * In astro_suit.geo.json, front_core_spinner center is [0, 18.8, -4.15] -> Y + 1.175, forward + 0.259 blocks.
-     */
     public static Vec3 getExactCoreCenter(Player player, float partialTicks) {
         double px = Mth.lerp(partialTicks, player.xo, player.getX());
         double py = Mth.lerp(partialTicks, player.yo, player.getY());
@@ -78,18 +75,17 @@ public class AstroFlightHandler {
 
             boolean accelMode = player.getPersistentData().getBoolean("astrotech_boost");
 
-            if (player.getAbilities().flying && accelMode) {
-                applySmoothZeroInertiaWarpFlight(player);
+            // Enhanced responsive anti-gravity flight physics (both normal & Alt acceleration modes)
+            if (player.getAbilities().flying) {
+                applyAstroAntiGravityFlight(player, accelMode);
             } else {
+                player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 player.getPersistentData().putBoolean("astrotech_was_moving", false);
             }
 
+            // Server-side ground landing & enemy collision shockwave detection
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                if (accelMode) {
-                    checkCollisionAndDiveShockwave(serverLevel, player);
-                } else {
-                    player.getPersistentData().putBoolean("astrotech_was_diving", false);
-                }
+                checkLandingAndCollisionShockwave(serverLevel, player, accelMode);
             }
         } else {
             if (!player.isCreative() && !player.isSpectator() && player.getAbilities().mayfly) {
@@ -97,7 +93,8 @@ public class AstroFlightHandler {
                 player.getAbilities().flying = false;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 player.getPersistentData().putBoolean("astrotech_was_moving", false);
-                player.getPersistentData().putBoolean("astrotech_was_diving", false);
+                player.getPersistentData().putBoolean("astrotech_was_airborne", false);
+                player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
                 }
@@ -105,7 +102,11 @@ public class AstroFlightHandler {
         }
     }
 
-    public static void applySmoothZeroInertiaWarpFlight(Player player) {
+    /**
+     * Progressive acceleration + smooth zero-inertia air-brake.
+     * Runs identically on client and server to prevent camera rubber-banding.
+     */
+    public static void applyAstroAntiGravityFlight(Player player, boolean accelMode) {
         float forwardInput = player.zza;
         float strafeInput = player.xxa;
         boolean ascending = player.getPersistentData().getBoolean("astrotech_up");
@@ -116,18 +117,26 @@ public class AstroFlightHandler {
                 || ascending
                 || descending;
 
-        boolean wasMoving = player.getPersistentData().getBoolean("astrotech_was_moving");
+        double curSpeed = player.getPersistentData().getDouble("astrotech_cur_speed");
 
         if (!hasInput) {
-            // Instant dead stop: eliminates sliding inertia
-            if (player.getDeltaMovement().lengthSqr() > 1.0E-5) {
-                player.setDeltaMovement(Vec3.ZERO);
-                player.hurtMarked = true;
+            // Smooth 3-tick zero-inertia air brake down to a crisp mid-air hover
+            if (curSpeed > 0.08) {
+                curSpeed *= 0.36;
+                Vec3 vel = player.getDeltaMovement();
+                if (vel.lengthSqr() > 1.0E-4) {
+                    player.setDeltaMovement(vel.normalize().scale(curSpeed));
+                }
+            } else {
+                curSpeed = 0.0;
+                if (player.getDeltaMovement().lengthSqr() > 1.0E-5) {
+                    player.setDeltaMovement(Vec3.ZERO);
+                    if (!player.level().isClientSide) {
+                        player.hurtMarked = true;
+                    }
+                }
             }
-            // Hard-brake sonic ring when stopping from high-speed warp flight
-            if (wasMoving && !player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                triggerSonicBurstVisual(serverLevel, player, false);
-            }
+            player.getPersistentData().putDouble("astrotech_cur_speed", curSpeed);
             player.getPersistentData().putBoolean("astrotech_was_moving", false);
             return;
         }
@@ -157,72 +166,53 @@ public class AstroFlightHandler {
 
         if (moveDir.lengthSqr() > 1.0E-4) {
             moveDir = moveDir.normalize();
-            player.setDeltaMovement(moveDir.scale(3.8));
-            player.hurtMarked = true;
 
-            // Track fast downward dive for ground slam shockwave
-            if (moveDir.y < -0.42) {
-                player.getPersistentData().putBoolean("astrotech_was_diving", true);
-            }
+            double targetSpeed = accelMode ? WARP_ACCEL_MAX_SPEED : NORMAL_ASTRO_FLIGHT_SPEED;
+            // Progressive surge: quickly ramps up in ~3-4 ticks instead of jarring 1-tick teleport snap
+            double accelRate = accelMode ? 0.44 : 0.55;
+            curSpeed = Mth.lerp(accelRate, Math.max(curSpeed, 0.55), targetSpeed);
+            player.getPersistentData().putDouble("astrotech_cur_speed", curSpeed);
 
-            // Sonic boom burst when initiating warp acceleration from hover
-            if (!wasMoving && !player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                triggerSonicBurstVisual(serverLevel, player, true);
+            player.setDeltaMovement(moveDir.scale(curSpeed));
+            if (!player.level().isClientSide && (player.tickCount % 3 == 0 || curSpeed < targetSpeed * 0.92)) {
+                player.hurtMarked = true;
             }
             player.getPersistentData().putBoolean("astrotech_was_moving", true);
         }
     }
 
-    private static void triggerSonicBurstVisual(ServerLevel level, Player player, boolean accelerating) {
-        int lastBurstTick = player.getPersistentData().getInt("astrotech_last_burst_tick");
-        if (player.tickCount - lastBurstTick < 8) {
-            return;
-        }
-        player.getPersistentData().putInt("astrotech_last_burst_tick", player.tickCount);
-
-        double cx = player.getX();
-        double cy = player.getY() + 1.0;
-        double cz = player.getZ();
-
-        if (accelerating) {
-            level.playSound(null, cx, cy, cz,
-                    SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 0.55F, 1.55F);
-            level.playSound(null, cx, cy, cz,
-                    SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 0.70F, 0.85F);
-        } else {
-            level.playSound(null, cx, cy, cz,
-                    SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 0.35F, 1.90F);
-        }
-
-        if (ModNetwork.CHANNEL != null && player instanceof ServerPlayer) {
-            ModNetwork.CHANNEL.send(
-                    PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                    new WarpShockwavePacket(cx, cy, cz, accelerating ? 3.8F : 2.6F, 9, false)
-            );
-        }
-    }
-
-    private static void checkCollisionAndDiveShockwave(ServerLevel level, Player player) {
+    /**
+     * Triggers the Warp Shockwave ONLY when:
+     * 1) Landing on solid ground after being airborne in Alt Acceleration Mode (`wasAirborne && player.onGround()`), OR
+     * 2) Physically colliding with an enemy mob while flying at high warp speed.
+     * Pressing or releasing Shift in mid-air will NEVER spawn a shockwave.
+     */
+    private static void checkLandingAndCollisionShockwave(ServerLevel level, Player player, boolean accelMode) {
         int lastWaveTick = player.getPersistentData().getInt("astrotech_last_wave_tick");
         boolean onCooldown = (player.tickCount - lastWaveTick) < WARP_SHOCKWAVE_COOLDOWN_TICKS;
 
-        Vec3 vel = player.getDeltaMovement();
-        double speed = vel.length();
-        boolean isFlying = player.getAbilities().flying;
-        boolean wasDiving = player.getPersistentData().getBoolean("astrotech_was_diving");
+        boolean onGroundNow = player.onGround();
+        boolean wasAirborne = player.getPersistentData().getBoolean("astrotech_was_airborne");
 
-        // 1) Ground Dive Slam detection: diving fast in Acceleration Mode and hitting the ground/floor
-        if (wasDiving && (player.onGround() || (!isFlying && player.verticalCollision))) {
-            player.getPersistentData().putBoolean("astrotech_was_diving", false);
-            if (!onCooldown) {
-                detonateWarpShockwave(level, player, player.getX(), player.getY() + 0.15, player.getZ());
-                return;
+        if (!onGroundNow) {
+            // Player is in mid-air: mark airborne, never emit shockwave while airborne from Shift
+            player.getPersistentData().putBoolean("astrotech_was_airborne", true);
+        } else {
+            // Player is standing/touching ground
+            if (wasAirborne) {
+                player.getPersistentData().putBoolean("astrotech_was_airborne", false);
+                if (accelMode && !onCooldown) {
+                    detonateWarpShockwave(level, player, player.getX(), player.getY() + 0.08, player.getZ());
+                    return;
+                }
             }
         }
 
-        // 2) High-speed Enemy Ram / Collision detection while warp flying
-        if (isFlying && speed > 0.75 && !onCooldown) {
-            AABB ramBox = player.getBoundingBox().expandTowards(vel.normalize().scale(1.35)).inflate(0.75);
+        // High-speed physical enemy ram collision while warp flying in mid-air
+        Vec3 vel = player.getDeltaMovement();
+        double speed = vel.length();
+        if (accelMode && player.getAbilities().flying && !onGroundNow && speed > 1.35 && !onCooldown) {
+            AABB ramBox = player.getBoundingBox().expandTowards(vel.normalize().scale(1.35)).inflate(0.70);
             List<LivingEntity> hitTargets = level.getEntitiesOfClass(LivingEntity.class, ramBox,
                     e -> e != player && e.isAlive() && !e.isSpectator() && e != player.getVehicle());
 
@@ -234,15 +224,12 @@ public class AstroFlightHandler {
 
     public static void detonateWarpShockwave(ServerLevel level, Player player, double cx, double cy, double cz) {
         player.getPersistentData().putInt("astrotech_last_wave_tick", player.tickCount);
-        player.getPersistentData().putBoolean("astrotech_was_diving", false);
 
-        // Impact sonic boom & explosion audio
         level.playSound(null, cx, cy, cz,
                 SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.15F, 1.15F);
         level.playSound(null, cx, cy, cz,
                 SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.85F, 1.35F);
 
-        // Broadcast 3D expanding orange shockwave rings to all nearby clients
         if (ModNetwork.CHANNEL != null && player instanceof ServerPlayer) {
             ModNetwork.CHANNEL.send(
                     PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
@@ -250,7 +237,6 @@ public class AstroFlightHandler {
             );
         }
 
-        // Particle burst
         ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
                 ? ModParticles.ASTRO_SPARK.get()
                 : ParticleTypes.FLAME;
@@ -258,7 +244,6 @@ public class AstroFlightHandler {
         level.sendParticles(ParticleTypes.FLAME, cx, cy + 0.2, cz, 24, 1.6, 0.3, 1.6, 0.18);
         level.sendParticles(ParticleTypes.EXPLOSION, cx, cy + 0.4, cz, 3, 0.6, 0.3, 0.6, 0.02);
 
-        // AoE Damage & Radial Knockback Launch (wearer is completely immune)
         AABB waveBox = new AABB(
                 cx - WARP_SHOCKWAVE_RADIUS, cy - 3.0, cz - WARP_SHOCKWAVE_RADIUS,
                 cx + WARP_SHOCKWAVE_RADIUS, cy + 4.5, cz + WARP_SHOCKWAVE_RADIUS

@@ -37,6 +37,9 @@ public class ClientEvents {
             if (ModParticles.ASTRO_ORBIT.isPresent()) {
                 event.registerSpriteSet(ModParticles.ASTRO_ORBIT.get(), AstroOrbitParticle.Provider::new);
             }
+            if (ModParticles.ASTRO_EMBER.isPresent()) {
+                event.registerSpriteSet(ModParticles.ASTRO_EMBER.get(), AstroOrbitEmberParticle.Provider::new);
+            }
         }
     }
 
@@ -106,7 +109,6 @@ public class ClientEvents {
             }
 
             // Spawn anti-gravity wheel particles when flying in mid-air OR when standing with Alt Acceleration Mode ON.
-            // When standing on the ground with Alt OFF, no wheel particles spawn.
             if (player.getAbilities().flying || accelMode) {
                 spawnActiveWheelParticles(level, player, accelMode);
             } else {
@@ -143,19 +145,41 @@ public class ClientEvents {
                     }
                 }
 
-                // 2) Orbiting Curved Arc Ribbon Trails around the anti-gravity disc
+                // 2) Multi-layered wide sweeping orange orbital energy ribbons wrapping AROUND the wheel
+                //    (radius 0.98..1.44 blocks -> clearly visible outside the 0.99-block wheel rim from front & rear!)
                 if (ModParticles.ASTRO_ORBIT.isPresent()) {
-                    int interval = accelMode ? 3 : 6;
+                    int ribbonCount = accelMode ? 2 : 1;
+                    int interval = accelMode ? 2 : 4;
                     if (player.tickCount % interval == 0) {
+                        for (int r = 0; r < ribbonCount; r++) {
+                            double initAngle = rand.nextDouble() * Math.PI * 2.0;
+                            double radius = 0.98 + rand.nextDouble() * 0.46;
+                            double depthOffset = (rand.nextDouble() - 0.5) * 0.24;
+
+                            Vec3 radial = right.scale(Math.cos(initAngle) * radius)
+                                    .add(0.0, Math.sin(initAngle) * radius, 0.0);
+                            Vec3 spawnPos = wheelCenter.add(radial).subtract(forward.scale(depthOffset));
+
+                            level.addParticle(ModParticles.ASTRO_ORBIT.get(),
+                                    spawnPos.x, spawnPos.y, spawnPos.z,
+                                    initAngle, radius, depthOffset);
+                        }
+                    }
+                }
+
+                // 3) Glowing orange-gold ember sparks riding along the orbital energy streams
+                if (ModParticles.ASTRO_EMBER.isPresent()) {
+                    int emberCount = accelMode ? 3 : 1;
+                    for (int e = 0; e < emberCount; e++) {
                         double initAngle = rand.nextDouble() * Math.PI * 2.0;
-                        double radius = 0.26 + rand.nextDouble() * 0.46;
-                        double depthOffset = (rand.nextBoolean() ? 0.045 : -0.035);
+                        double radius = 0.94 + rand.nextDouble() * 0.54;
+                        double depthOffset = (rand.nextDouble() - 0.5) * 0.28;
 
                         Vec3 radial = right.scale(Math.cos(initAngle) * radius)
                                 .add(0.0, Math.sin(initAngle) * radius, 0.0);
                         Vec3 spawnPos = wheelCenter.add(radial).subtract(forward.scale(depthOffset));
 
-                        level.addParticle(ModParticles.ASTRO_ORBIT.get(),
+                        level.addParticle(ModParticles.ASTRO_EMBER.get(),
                                 spawnPos.x, spawnPos.y, spawnPos.z,
                                 initAngle, radius, depthOffset);
                     }

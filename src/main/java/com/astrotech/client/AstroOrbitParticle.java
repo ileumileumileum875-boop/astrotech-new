@@ -1,5 +1,6 @@
 package com.astrotech.client;
 
+import com.astrotech.init.ModItems;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -12,7 +13,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
-import com.astrotech.init.ModItems;
 
 @OnlyIn(Dist.CLIENT)
 public class AstroOrbitParticle extends TextureSheetParticle {
@@ -23,26 +23,34 @@ public class AstroOrbitParticle extends TextureSheetParticle {
     private double prevTraveledArc;
     private final double orbitRadius;
     private final double depthOffset;
+    private final double tiltX;
+    private final double tiltY;
     private final float baseAngularSpeed;
+    private final float ribbonHalfWidth;
 
-    // xd = initial orbitAngle (radians), yd = orbitRadius (blocks), zd = axial depth offset (blocks)
+    // xd = initial orbitAngle (radians), yd = orbitRadius (blocks), zd = packed (depthOffset + tilt seed)
     protected AstroOrbitParticle(ClientLevel level, double x, double y, double z,
-                                 double initAngle, double radius, double zOffset, SpriteSet sprites) {
+                                 double initAngle, double radius, double packedTilt, SpriteSet sprites) {
         super(level, x, y, z, 0.0, 0.0, 0.0);
         this.sprites = sprites;
         this.orbitAngle = initAngle;
         this.prevOrbitAngle = initAngle;
-        this.traveledArc = 0.08;
-        this.prevTraveledArc = 0.08;
-        this.orbitRadius = radius > 0.05 ? radius : 0.52;
-        this.depthOffset = zOffset;
-        this.baseAngularSpeed = 0.22F + this.random.nextFloat() * 0.06F;
+        this.traveledArc = 0.25;
+        this.prevTraveledArc = 0.25;
+        // Wide orbital radius (0.98 to 1.44 blocks) wrapping clearly OUTSIDE the 0.99-block wheel rim!
+        this.orbitRadius = radius > 0.2 ? radius : 1.12;
+        this.depthOffset = packedTilt;
+        // Subtle 3D orbital plane tilt so layered rings cross dynamically in 3D space like the reference art
+        this.tiltX = (this.random.nextDouble() - 0.5) * 0.42;
+        this.tiltY = (this.random.nextDouble() - 0.5) * 0.42;
+        this.baseAngularSpeed = 0.26F + this.random.nextFloat() * 0.08F;
+        this.ribbonHalfWidth = 0.068F + this.random.nextFloat() * 0.032F;
 
         this.friction = 1.0F;
         this.gravity = 0.0F;
         this.hasPhysics = false;
-        this.quadSize = 0.06F;
-        this.lifetime = 18 + this.random.nextInt(8);
+        this.quadSize = 0.12F;
+        this.lifetime = 22 + this.random.nextInt(10);
         this.rCol = 1.0F;
         this.gCol = 0.72F;
         this.bCol = 0.18F;
@@ -79,26 +87,26 @@ public class AstroOrbitParticle extends TextureSheetParticle {
         }
 
         boolean accelMode = player.getPersistentData().getBoolean("astrotech_boost");
-        // Keep active when airborne OR when standing on the ground with Alt Acceleration Mode ON
         if (!player.getAbilities().flying && !accelMode) {
             this.remove();
             return;
         }
 
-        float speedMult = accelMode ? 2.8F : 1.0F;
+        float speedMult = accelMode ? 2.4F : 1.0F;
         double stepAngle = this.baseAngularSpeed * speedMult;
 
-        // Orbit around the anti-gravity disc in sync with its rotation
+        // Orbit around the anti-gravity disc in sync with its spin
         this.orbitAngle -= stepAngle;
 
-        // Grow the curved glowing trail behind the particle up to a sweeping arc
-        double maxArc = accelMode ? 2.55 : 1.55;
-        this.traveledArc = Math.min(maxArc, this.traveledArc + stepAngle * 0.92);
+        // Long, sweeping circular ribbon arc (up to ~240 deg in normal flight, ~320 deg in Acceleration Mode!)
+        double maxArc = accelMode ? 5.50 : 4.10;
+        this.traveledArc = Math.min(maxArc, this.traveledArc + stepAngle * 1.15);
 
         Vec3 wheelCenter = getInterpolatedWheelCenter(player, 1.0F);
         Vec3 forward = getInterpolatedForward(player, 1.0F);
         Vec3 right = new Vec3(-forward.z, 0.0, forward.x);
-        Vec3 pos = computeOrbitPoint(wheelCenter, forward, right, this.orbitAngle, this.orbitRadius, this.depthOffset);
+        Vec3 pos = computeTiltedOrbitPoint(wheelCenter, forward, right, this.orbitAngle,
+                this.orbitRadius, this.depthOffset, this.tiltX, this.tiltY);
         this.setPos(pos.x, pos.y, pos.z);
 
         if (this.sprites != null) {
@@ -109,16 +117,17 @@ public class AstroOrbitParticle extends TextureSheetParticle {
         }
 
         float lifeRatio = (float) this.age / (float) this.lifetime;
-        this.alpha = lifeRatio < 0.15F ? (lifeRatio / 0.15F) : (1.0F - (lifeRatio - 0.15F) / 0.85F);
+        // High, vivid visibility across lifetime
+        this.alpha = lifeRatio < 0.12F ? (lifeRatio / 0.12F) * 0.95F : (1.0F - (lifeRatio - 0.12F) / 0.88F) * 0.95F;
     }
 
-    private static Vec3 getInterpolatedForward(Player player, float partialTicks) {
+    public static Vec3 getInterpolatedForward(Player player, float partialTicks) {
         float bodyYaw = Mth.rotLerp(partialTicks, player.yBodyRotO, player.yBodyRot);
         float bodyYawRad = bodyYaw * Mth.DEG_TO_RAD;
         return new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
     }
 
-    private static Vec3 getInterpolatedWheelCenter(Player player, float partialTicks) {
+    public static Vec3 getInterpolatedWheelCenter(Player player, float partialTicks) {
         double px = Mth.lerp(partialTicks, player.xo, player.getX());
         double py = Mth.lerp(partialTicks, player.yo, player.getY());
         double pz = Mth.lerp(partialTicks, player.zo, player.getZ());
@@ -128,10 +137,14 @@ public class AstroOrbitParticle extends TextureSheetParticle {
         return new Vec3(px, py + yOffset, pz).subtract(forward.scale(backDist));
     }
 
-    private static Vec3 computeOrbitPoint(Vec3 center, Vec3 forward, Vec3 right,
-                                          double angle, double radius, double depth) {
-        Vec3 radial = right.scale(Math.cos(angle) * radius).add(0.0, Math.sin(angle) * radius, 0.0);
-        return center.add(radial).subtract(forward.scale(depth));
+    public static Vec3 computeTiltedOrbitPoint(Vec3 center, Vec3 forward, Vec3 right,
+                                                double angle, double radius, double depth,
+                                                double tiltX, double tiltY) {
+        double cosA = Math.cos(angle);
+        double sinA = Math.sin(angle);
+        double axialShift = depth + (cosA * tiltX + sinA * tiltY) * radius;
+        Vec3 radial = right.scale(cosA * radius).add(0.0, sinA * radius, 0.0);
+        return center.add(radial).subtract(forward.scale(axialShift));
     }
 
     @Override
@@ -151,7 +164,7 @@ public class AstroOrbitParticle extends TextureSheetParticle {
 
         double headAngle = Mth.lerp(partialTicks, this.prevOrbitAngle, this.orbitAngle);
         double arcSpan = Mth.lerp(partialTicks, this.prevTraveledArc, this.traveledArc);
-        if (arcSpan < 0.03) {
+        if (arcSpan < 0.05) {
             return;
         }
 
@@ -161,28 +174,30 @@ public class AstroOrbitParticle extends TextureSheetParticle {
         float v1 = this.sprite.getV1();
         int light = 15728880;
 
-        int segments = 18;
+        int segments = 32;
         Vec3 prevOuter = null;
         Vec3 prevInner = null;
-        float prevR = 1.0F, prevG = 0.92F, prevB = 0.55F, prevA = 0.0F;
+        float prevR = 1.0F, prevG = 0.94F, prevB = 0.65F, prevA = 0.0F;
 
         for (int s = 0; s <= segments; s++) {
             float t = (float) s / (float) segments;
             double segAngle = headAngle + arcSpan * t;
 
-            Vec3 centerPt = computeOrbitPoint(wheelCenter, forward, right, segAngle, this.orbitRadius, this.depthOffset)
-                    .subtract(camPos);
+            Vec3 centerPt = computeTiltedOrbitPoint(wheelCenter, forward, right, segAngle,
+                    this.orbitRadius, this.depthOffset, this.tiltX, this.tiltY).subtract(camPos);
 
+            // Radial outward vector in wheel plane so the curved ribbon is clearly visible from front, rear & side
             Vec3 radialDir = right.scale(Math.cos(segAngle)).add(0.0, Math.sin(segAngle), 0.0).normalize();
 
-            float halfWidth = Mth.lerp(t, 0.034F, 0.003F);
+            float halfWidth = Mth.lerp(t, this.ribbonHalfWidth, 0.008F);
             Vec3 outerPt = centerPt.add(radialDir.scale(halfWidth));
             Vec3 innerPt = centerPt.subtract(radialDir.scale(halfWidth));
 
+            // Luminous white-gold head -> bright fiery orange body -> deep orange-red tail
             float r = 1.0F;
-            float g = Mth.lerp(t, 0.92F, 0.35F);
-            float b = Mth.lerp(t, 0.55F, 0.02F);
-            float a = this.alpha * (1.0F - t) * (1.0F - t * 0.35F);
+            float g = Mth.lerp(t, 0.92F, 0.30F);
+            float b = Mth.lerp(t, 0.58F, 0.02F);
+            float a = this.alpha * (1.0F - t * 0.85F);
 
             if (s > 0 && prevOuter != null && prevInner != null) {
                 buffer.vertex(prevOuter.x, prevOuter.y, prevOuter.z).uv(u0, v0).color(prevR, prevG, prevB, prevA).uv2(light).endVertex();

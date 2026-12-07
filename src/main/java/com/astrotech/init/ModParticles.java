@@ -19,4 +19,7 @@ public class ModParticles {
 
     public static final RegistryObject<SimpleParticleType> ASTRO_ORBIT =
             PARTICLE_TYPES.register("astro_orbit", () -> new SimpleParticleType(true));
+
+    public static final RegistryObject<SimpleParticleType> ASTRO_EMBER =
+            PARTICLE_TYPES.register("astro_ember", () -> new SimpleParticleType(true));
 }

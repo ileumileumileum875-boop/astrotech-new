@@ -53,9 +53,9 @@ public class ClientEvents {
     public static class ForgeBusEvents {
         private static boolean accelMode = false;
         private static boolean prevAltPressed = false;
+        private static boolean prevCtrlPressed = false;
         private static boolean lastSyncedBoostState = false;
         private static boolean lastSyncedCtrlState = false;
-        private static boolean wasUltraHighSpeed = false;
 
         private static float currentWarpFovBonus = 0.0F;
         private static float currentCameraRoll = 0.0F;
@@ -76,7 +76,7 @@ public class ClientEvents {
             }
 
             boolean boostActive = player.getPersistentData().getBoolean("astrotech_boost");
-            boolean ctrlActive = player.getPersistentData().getBoolean("astrotech_ctrl") || player.isSprinting();
+            boolean ctrlActive = player.getPersistentData().getBoolean("astrotech_ctrl");
             boolean isFlying = player.getAbilities().flying;
             double speed = player.getDeltaMovement().length();
 
@@ -84,7 +84,7 @@ public class ClientEvents {
             if (isFlying && speed > 0.25) {
                 if (boostActive) {
                     float base = (float) Mth.clamp((speed / AstroFlightHandler.WARP_ACCEL_SPEED) * 0.25, 0.06, 0.25);
-                    targetBonus = ctrlActive ? (base + 0.09F) : base;
+                    targetBonus = ctrlActive ? (base + 0.10F) : base;
                 } else {
                     targetBonus = ctrlActive ? 0.16F : 0.07F;
                 }
@@ -116,13 +116,13 @@ public class ClientEvents {
             }
 
             boolean boostActive = player.getPersistentData().getBoolean("astrotech_boost");
-            boolean ctrlActive = player.getPersistentData().getBoolean("astrotech_ctrl") || player.isSprinting();
+            boolean ctrlActive = player.getPersistentData().getBoolean("astrotech_ctrl");
 
             float maxRoll = boostActive ? (ctrlActive ? 14.5F : 11.5F) : (ctrlActive ? 8.5F : 5.5F);
             float targetRoll = -Mth.clamp(player.xxa, -1.0F, 1.0F) * maxRoll;
 
             float targetPitchTilt = 0.0F;
-            if (player.zza > 0.1F) {
+            if (player.zza > 0.1F || (boostActive && ctrlActive && player.getPersistentData().getInt("astrotech_jet_launch_ticks") > 0)) {
                 targetPitchTilt = boostActive ? (ctrlActive ? 4.2F : 2.2F) : (ctrlActive ? 2.4F : 0.6F);
             } else if (player.zza < -0.1F) {
                 targetPitchTilt = boostActive ? (ctrlActive ? -3.4F : -1.8F) : (ctrlActive ? -1.8F : -0.5F);
@@ -135,9 +135,7 @@ public class ClientEvents {
             event.setPitch(event.getPitch() + currentCameraPitchTilt);
         }
 
-        // 2b) Third-person dynamic flight posture lean & bank (F5 view):
-        //     - Moving forward leans forward (+lean); moving backward leans backward (-lean)!
-        //     - Holding Ctrl leans much deeper into the flight direction!
+        // 2b) Third-person dynamic flight posture lean & bank (F5 view)
         @SubscribeEvent
         public static void onRenderPlayerPre(RenderPlayerEvent.Pre event) {
             didPushPlayerFlightPose = false;
@@ -147,7 +145,7 @@ public class ClientEvents {
             }
 
             boolean boostActive = player.getPersistentData().getBoolean("astrotech_boost");
-            boolean ctrlActive = player.getPersistentData().getBoolean("astrotech_ctrl") || player.isSprinting();
+            boolean ctrlActive = player.getPersistentData().getBoolean("astrotech_ctrl");
 
             float partialTick = event.getPartialTick();
             float bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
@@ -165,7 +163,6 @@ public class ClientEvents {
                 double maxRefSpeed = AstroFlightHandler.getTargetFlightSpeed(boostActive, ctrlActive);
                 float speedRatio = (float) Mth.clamp(horizSpeed / Math.max(0.5, maxRefSpeed), 0.0, 1.0);
 
-                // Signed projection onto bodyForward: > 0 when moving forward, < 0 when moving backward
                 double signedForward = horizVel.dot(bodyForward);
                 float dirSign = 0.0F;
                 if (signedForward > 0.04) {
@@ -178,14 +175,12 @@ public class ClientEvents {
 
                 float maxLeanMag;
                 if (dirSign >= 0.0F) {
-                    // Forward lean: slightly tilted in normal flight (14 deg), much deeper when holding Ctrl (36..52 deg)
                     if (boostActive) {
-                        maxLeanMag = ctrlActive ? 52.0F : 28.0F;
+                        maxLeanMag = ctrlActive ? 54.0F : 28.0F;
                     } else {
                         maxLeanMag = ctrlActive ? 36.0F : 14.0F;
                     }
                 } else {
-                    // Backward lean: leans backward when flying backward, deeper when holding Ctrl
                     if (boostActive) {
                         maxLeanMag = ctrlActive ? 46.0F : 26.0F;
                     } else {
@@ -231,7 +226,7 @@ public class ClientEvents {
             ClientLevel level = mc.level;
             if (player == null || level == null) {
                 prevWheelCenter = null;
-                wasUltraHighSpeed = false;
+                prevCtrlPressed = false;
                 return;
             }
 
@@ -239,8 +234,8 @@ public class ClientEvents {
             if (!wearing) {
                 accelMode = false;
                 prevAltPressed = false;
+                prevCtrlPressed = false;
                 prevWheelCenter = null;
-                wasUltraHighSpeed = false;
                 currentBodyLean = 0.0F;
                 currentBodyBank = 0.0F;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
@@ -257,13 +252,16 @@ public class ClientEvents {
                 altCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_ALT)
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_ALT);
                 spaceDown = mc.options.keyJump.isDown();
+                // Check physical Sprint / Ctrl key only (do NOT use player.isSprinting() which latches on after release)
                 ctrlCurrentlyDown = mc.options.keySprint.isDown()
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_CONTROL)
-                                || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_CONTROL)
-                                || player.isSprinting();
+                                || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_CONTROL);
             }
 
-            if (altCurrentlyDown && !prevAltPressed) {
+            boolean altJustPressed = altCurrentlyDown && !prevAltPressed;
+            boolean ctrlJustPressed = ctrlCurrentlyDown && !prevCtrlPressed;
+
+            if (altJustPressed) {
                 accelMode = !accelMode;
                 if (accelMode) {
                     player.playSound(SoundEvents.BEACON_ACTIVATE, 0.75F, 1.65F);
@@ -280,76 +278,150 @@ public class ClientEvents {
                     );
                 }
             }
+
+            // Detect one-shot Fighter-Jet Afterburner ignition when Alt + Ctrl is activated while airborne!
+            boolean triggerJetBurstNow = false;
+            if (player.getAbilities().flying && accelMode && ctrlCurrentlyDown) {
+                if (ctrlJustPressed || altJustPressed) {
+                    triggerJetBurstNow = true;
+                }
+            }
+
             prevAltPressed = altCurrentlyDown;
+            prevCtrlPressed = ctrlCurrentlyDown;
 
             player.getPersistentData().putBoolean("astrotech_boost", accelMode);
             player.getPersistentData().putBoolean("astrotech_up", spaceDown);
             player.getPersistentData().putBoolean("astrotech_ctrl", ctrlCurrentlyDown);
 
-            if ((accelMode != lastSyncedBoostState || ctrlCurrentlyDown != lastSyncedCtrlState)
-                    && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-                lastSyncedBoostState = accelMode;
-                lastSyncedCtrlState = ctrlCurrentlyDown;
-                try {
-                    ModNetwork.CHANNEL.sendToServer(new BoostStatePacket(accelMode, ctrlCurrentlyDown));
-                } catch (Throwable ignored) {
+            if (triggerJetBurstNow) {
+                player.getPersistentData().putInt("astrotech_jet_launch_ticks", 10);
+                player.getPersistentData().putDouble("astrotech_cur_speed", AstroFlightHandler.WARP_CTRL_OVERDRIVE_SPEED);
+                fireSingleFighterJetSonicBoom(level, player);
+            }
+
+            if (triggerJetBurstNow || accelMode != lastSyncedBoostState || ctrlCurrentlyDown != lastSyncedCtrlState) {
+                if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
+                    lastSyncedBoostState = accelMode;
+                    lastSyncedCtrlState = ctrlCurrentlyDown;
+                    try {
+                        ModNetwork.CHANNEL.sendToServer(new BoostStatePacket(accelMode, ctrlCurrentlyDown, triggerJetBurstNow));
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
 
             // 1) Dead-center chest core sparks
             spawnDeadCenterCoreParticles(level, player, accelMode);
 
-            // 2) Active flight effects: wheel particles + giant sonic rings + explosive sonic booms + turbine audio
+            // 2) Active flight effects
             if (player.getAbilities().flying) {
                 spawnActiveWheelParticles(level, player, accelMode || ctrlCurrentlyDown);
                 spawnWarpFlightEffectsAndSound(level, player, accelMode, ctrlCurrentlyDown);
             } else if (accelMode) {
                 spawnActiveWheelParticles(level, player, true);
-                wasUltraHighSpeed = false;
             } else {
                 prevWheelCenter = null;
-                wasUltraHighSpeed = false;
             }
         }
 
-        // 3 & 4) Explosive supersonic sonic booms + giant trailing 3D sonic rings + slipstream streaks
+        // Single Fighter-Jet Mach-Cone Ring + Single "펑!" Explosion Sound on Alt + Ctrl
+        private static void fireSingleFighterJetSonicBoom(ClientLevel level, Player player) {
+            try {
+                Vec3 launchDir = computeJetLaunchDirection(player);
+
+                // Punchy single sonic boom explosion ("펑!") + afterburner ignition roar
+                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                        SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 1.25F, false);
+                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                        SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 0.80F, 1.60F, false);
+                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                        SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 0.75F, 0.80F, false);
+
+                // Spawn ONE giant circular sonic ring slightly ahead (+0.55 blocks) so the player blasts right through it!
+                Vec3 ringCenter = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).add(launchDir.scale(0.55));
+                WarpShockwaveRenderer.spawnDirectionalWakeRing(ringCenter, launchDir, 6.8F, 18);
+
+                // Radial spark & streak burst around the Mach ring at ignition
+                Vec3 ref = Math.abs(launchDir.y) > 0.92 ? new Vec3(1.0, 0.0, 0.0) : new Vec3(0.0, 1.0, 0.0);
+                Vec3 sideU = launchDir.cross(ref).normalize();
+                Vec3 sideV = launchDir.cross(sideU).normalize();
+                RandomSource rand = player.getRandom();
+
+                if (ModParticles.ASTRO_SPARK.isPresent()) {
+                    for (int i = 0; i < 24; i++) {
+                        double ang = (i / 24.0) * Math.PI * 2.0;
+                        Vec3 radial = sideU.scale(Math.cos(ang)).add(sideV.scale(Math.sin(ang)));
+                        Vec3 pPos = ringCenter.add(radial.scale(1.15));
+                        Vec3 pVel = radial.scale(0.28 + rand.nextDouble() * 0.14).subtract(launchDir.scale(0.25));
+                        level.addParticle(ModParticles.ASTRO_SPARK.get(),
+                                pPos.x, pPos.y, pPos.z,
+                                pVel.x, pVel.y, pVel.z);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private static Vec3 computeJetLaunchDirection(Player player) {
+            Vec3 look = player.getLookAngle().normalize();
+            Vec3 horizForward = new Vec3(look.x, 0, look.z);
+            if (horizForward.lengthSqr() < 1.0E-4) {
+                horizForward = new Vec3(0, 0, 1);
+            } else {
+                horizForward = horizForward.normalize();
+            }
+            Vec3 left = new Vec3(horizForward.z, 0, -horizForward.x);
+
+            Vec3 moveDir = Vec3.ZERO;
+            if (Math.abs(player.zza) > 0.05F) {
+                moveDir = moveDir.add(look.scale(Math.signum(player.zza)));
+            }
+            if (Math.abs(player.xxa) > 0.05F) {
+                moveDir = moveDir.add(left.scale(Math.signum(player.xxa)));
+            }
+            if (player.getPersistentData().getBoolean("astrotech_up")) {
+                moveDir = moveDir.add(0, 1.0, 0);
+            }
+            if (player.isShiftKeyDown()) {
+                moveDir = moveDir.add(0, -1.0, 0);
+            }
+            if (moveDir.lengthSqr() > 1.0E-4) {
+                return moveDir.normalize();
+            }
+            return look;
+        }
+
+        // Continuous flight effects:
+        //   - Alt OFF (!accelMode): NO explosion sound & NO sonic rings
+        //   - Alt ON (accelMode): sleek small sonic wake rings (1.95F) & slipstream streaks, NO repeated explosion sounds
         private static void spawnWarpFlightEffectsAndSound(ClientLevel level, Player player, boolean accelMode, boolean ctrlSprint) {
             try {
                 Vec3 vel = player.getDeltaMovement();
                 double speed = vel.length();
                 if (speed < 0.22) {
-                    wasUltraHighSpeed = false;
                     return;
                 }
 
-                // 4a) Continuous anti-gravity turbine hum scaled by speed
+                // Subtle anti-gravity turbine hum scaled by speed
                 int soundInterval = (accelMode || ctrlSprint) ? 3 : 5;
                 if (player.tickCount % soundInterval == 0) {
                     float speedRatio = (float) Mth.clamp(speed / AstroFlightHandler.WARP_CTRL_OVERDRIVE_SPEED, 0.0, 1.0);
                     float turbinePitch = Mth.lerp(speedRatio, 0.85F, 1.90F);
-                    float turbineVol = Mth.lerp(speedRatio, 0.16F, 0.34F);
+                    float turbineVol = Mth.lerp(speedRatio, 0.14F, 0.28F);
                     level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
                             SoundEvents.BEACON_AMBIENT, SoundSource.PLAYERS, turbineVol, turbinePitch, false);
                 }
 
-                // 3 & 4b) Ultra-high-speed flight (Alt Warp Mode or Ctrl Sprint-Flight at high speed):
-                //         Explosive sonic boom sound + GIANT 3D directional sonic rings!
-                boolean ultraHighSpeed = (accelMode && speed > 1.30) || (ctrlSprint && speed > 1.45);
-                if (ultraHighSpeed) {
-                    Vec3 dir = vel.normalize();
+                // No sonic rings or warp slipstream when Alt Acceleration Mode is OFF
+                if (!accelMode) {
+                    return;
+                }
 
-                    // Explosive air-shattering sonic boom when breaking into ultra-high speed & periodically while flying
-                    int boomInterval = (accelMode && ctrlSprint) ? 4 : 6;
-                    if (!wasUltraHighSpeed || player.tickCount % boomInterval == 0) {
-                        float boomPitch = (accelMode && ctrlSprint) ? 1.45F : 1.25F;
-                        float boomVol = !wasUltraHighSpeed ? 0.85F : 0.48F;
-                        level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
-                                SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, boomVol, boomPitch, false);
-                        level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
-                                SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, boomVol * 0.72F, 1.65F, false);
-                    }
+                Vec3 dir = vel.normalize();
 
-                    // Supersonic orange slipstream streaks rushing past the player
+                // Sleek slipstream streaks & small directional sonic rings while flying in Alt mode
+                if (speed > 1.15) {
                     if (ModParticles.ASTRO_STREAK.isPresent()) {
                         Vec3 ref = Math.abs(dir.y) > 0.92 ? new Vec3(1.0, 0.0, 0.0) : new Vec3(0.0, 1.0, 0.0);
                         Vec3 sideU = dir.cross(ref).normalize();
@@ -357,28 +429,25 @@ public class ClientEvents {
                         RandomSource rand = player.getRandom();
 
                         Vec3 centerAhead = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).add(dir.scale(3.0));
-                        int streakCount = (accelMode && ctrlSprint) ? 6 : 4;
+                        int streakCount = ctrlSprint ? 5 : 3;
                         for (int i = 0; i < streakCount; i++) {
                             double ang = rand.nextDouble() * Math.PI * 2.0;
-                            double rad = 1.20 + rand.nextDouble() * 1.85;
+                            double rad = 1.10 + rand.nextDouble() * 1.55;
                             Vec3 radial = sideU.scale(Math.cos(ang) * rad).add(sideV.scale(Math.sin(ang) * rad));
                             Vec3 pPos = centerAhead.add(radial);
-                            Vec3 pVel = dir.scale(-0.75 - rand.nextDouble() * 0.40);
+                            Vec3 pVel = dir.scale(-0.75 - rand.nextDouble() * 0.35);
                             level.addParticle(ModParticles.ASTRO_STREAK.get(),
                                     pPos.x, pPos.y, pPos.z,
                                     pVel.x, pVel.y, pVel.z);
                         }
                     }
 
-                    // GIANT 3D directional sonic wake rings left behind in the flight path
-                    int ringInterval = (accelMode && ctrlSprint) ? 2 : 3;
-                    if (!wasUltraHighSpeed || player.tickCount % ringInterval == 0) {
-                        Vec3 wakePos = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).subtract(dir.scale(0.95));
-                        float giantRingRadius = (accelMode && ctrlSprint) ? 6.4F : (accelMode ? 4.8F : 3.6F);
-                        WarpShockwaveRenderer.spawnDirectionalWakeRing(wakePos, dir, giantRingRadius, 14);
+                    // Small directional sonic rings along the Alt flight trail (NO explosion sound)
+                    if (player.tickCount % 4 == 0) {
+                        Vec3 wakePos = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).subtract(dir.scale(0.85));
+                        WarpShockwaveRenderer.spawnDirectionalWakeRing(wakePos, dir, 1.95F, 10);
                     }
                 }
-                wasUltraHighSpeed = ultraHighSpeed;
             } catch (Throwable ignored) {
             }
         }

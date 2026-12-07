@@ -30,7 +30,7 @@ public class AstroFlightHandler {
     public static final double NORMAL_ASTRO_FLIGHT_SPEED = 1.15;
     public static final double NORMAL_CTRL_FLIGHT_SPEED = 1.85;
     public static final double WARP_ACCEL_SPEED = 3.45;
-    public static final double WARP_CTRL_OVERDRIVE_SPEED = 4.40;
+    public static final double WARP_CTRL_OVERDRIVE_SPEED = 4.65;
 
     public static final double WARP_SHOCKWAVE_RADIUS = 7.5;
     public static final float WARP_SHOCKWAVE_DAMAGE = 28.0F;
@@ -77,13 +77,14 @@ public class AstroFlightHandler {
             player.fallDistance = 0.0F;
 
             boolean accelMode = player.getPersistentData().getBoolean("astrotech_boost");
-            boolean ctrlSprint = player.getPersistentData().getBoolean("astrotech_ctrl") || player.isSprinting();
+            boolean ctrlSprint = player.getPersistentData().getBoolean("astrotech_ctrl");
 
             if (player.getAbilities().flying) {
                 applyAstroAntiGravityFlight(player, accelMode, ctrlSprint);
             } else {
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 player.getPersistentData().putBoolean("astrotech_was_moving", false);
+                player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
             }
 
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
@@ -98,6 +99,7 @@ public class AstroFlightHandler {
                 player.getPersistentData().putBoolean("astrotech_was_moving", false);
                 player.getPersistentData().putBoolean("astrotech_was_airborne", false);
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
+                player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
                 }
@@ -118,14 +120,22 @@ public class AstroFlightHandler {
         boolean ascending = player.getPersistentData().getBoolean("astrotech_up");
         boolean descending = player.isShiftKeyDown();
 
-        boolean hasInput = Math.abs(forwardInput) > 0.05F
+        int jetLaunchTicks = player.getPersistentData().getInt("astrotech_jet_launch_ticks");
+        if (jetLaunchTicks > 0) {
+            player.getPersistentData().putInt("astrotech_jet_launch_ticks", jetLaunchTicks - 1);
+        }
+
+        boolean hasDirectionalInput = Math.abs(forwardInput) > 0.05F
                 || Math.abs(strafeInput) > 0.05F
                 || ascending
                 || descending;
 
+        // If Alt+Ctrl afterburner launch was just triggered without holding W yet, propel along look direction!
+        boolean autoJetPropel = accelMode && ctrlSprint && jetLaunchTicks > 0 && !hasDirectionalInput;
+
         double curSpeed = player.getPersistentData().getDouble("astrotech_cur_speed");
 
-        if (!hasInput) {
+        if (!hasDirectionalInput && !autoJetPropel) {
             if (curSpeed > 0.08) {
                 curSpeed *= 0.36;
                 Vec3 vel = player.getDeltaMovement();
@@ -156,29 +166,38 @@ public class AstroFlightHandler {
         Vec3 left = new Vec3(horizForward.z, 0, -horizForward.x);
 
         Vec3 moveDir = Vec3.ZERO;
-        if (Math.abs(forwardInput) > 0.05F) {
-            moveDir = moveDir.add(look.scale(Math.signum(forwardInput)));
-        }
-        if (Math.abs(strafeInput) > 0.05F) {
-            moveDir = moveDir.add(left.scale(Math.signum(strafeInput)));
-        }
-        if (ascending) {
-            moveDir = moveDir.add(0, 1.0, 0);
-        }
-        if (descending) {
-            moveDir = moveDir.add(0, -1.0, 0);
+        if (autoJetPropel) {
+            moveDir = look;
+        } else {
+            if (Math.abs(forwardInput) > 0.05F) {
+                moveDir = moveDir.add(look.scale(Math.signum(forwardInput)));
+            }
+            if (Math.abs(strafeInput) > 0.05F) {
+                moveDir = moveDir.add(left.scale(Math.signum(strafeInput)));
+            }
+            if (ascending) {
+                moveDir = moveDir.add(0, 1.0, 0);
+            }
+            if (descending) {
+                moveDir = moveDir.add(0, -1.0, 0);
+            }
         }
 
         if (moveDir.lengthSqr() > 1.0E-4) {
             moveDir = moveDir.normalize();
 
             double targetSpeed = getTargetFlightSpeed(accelMode, ctrlSprint);
-            double accelRate = (accelMode || ctrlSprint) ? 0.44 : 0.55;
-            curSpeed = Mth.lerp(accelRate, Math.max(curSpeed, 0.55), targetSpeed);
+            if (accelMode && ctrlSprint && jetLaunchTicks > 0) {
+                // Instantaneous fighter-jet afterburner launch speed on Alt + Ctrl!
+                curSpeed = targetSpeed;
+            } else {
+                double accelRate = (accelMode || ctrlSprint) ? 0.48 : 0.55;
+                curSpeed = Mth.lerp(accelRate, Math.max(curSpeed, 0.55), targetSpeed);
+            }
             player.getPersistentData().putDouble("astrotech_cur_speed", curSpeed);
 
             player.setDeltaMovement(moveDir.scale(curSpeed));
-            if (!player.level().isClientSide && (player.tickCount % 3 == 0 || curSpeed < targetSpeed * 0.92)) {
+            if (!player.level().isClientSide && (player.tickCount % 3 == 0 || curSpeed < targetSpeed * 0.92 || jetLaunchTicks > 0)) {
                 player.hurtMarked = true;
             }
             player.getPersistentData().putBoolean("astrotech_was_moving", true);

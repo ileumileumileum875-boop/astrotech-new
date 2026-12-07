@@ -115,21 +115,21 @@ public class WarpShockwaveRenderer {
             float alpha = (1.0F - progress) * (1.0F - progress * 0.25F);
 
             if (wave.normalAxis != null) {
-                // Large, thick, double-layered supersonic Mach shock ring perpendicular to flight direction
                 Vec3 center = new Vec3(wave.x, wave.y, wave.z);
-                float outerRadius = Mth.lerp(eased, 1.15F, wave.maxRadius);
-                float outerWidth = Mth.lerp(progress, 0.42F, 0.07F);
-                float depthThick = Mth.lerp(progress, 0.26F, 0.04F);
+                boolean isGiantRing = wave.maxRadius > 3.0F;
 
-                // Outer fiery orange shock ring (3D ribbon + axial collar)
+                float startRadius = isGiantRing ? 1.25F : 0.55F;
+                float outerRadius = Mth.lerp(eased, startRadius, wave.maxRadius);
+                float outerWidth = Mth.lerp(progress, isGiantRing ? 0.45F : 0.16F, isGiantRing ? 0.08F : 0.025F);
+                float depthThick = Mth.lerp(progress, isGiantRing ? 0.28F : 0.10F, isGiantRing ? 0.04F : 0.015F);
+
                 renderOrientedRing3D(consumer, matrix, center, wave.normalAxis,
-                        outerRadius, outerWidth, depthThick, 1.0F, 0.46F, 0.02F, alpha * 0.82F);
+                        outerRadius, outerWidth, depthThick, 1.0F, 0.46F, 0.02F, alpha * (isGiantRing ? 0.86F : 0.72F));
 
-                // Inner white-gold core sonic ring slightly ahead along flight axis
-                Vec3 innerCenter = center.add(wave.normalAxis.scale(0.18 * (1.0F - progress)));
+                Vec3 innerCenter = center.add(wave.normalAxis.scale((isGiantRing ? 0.20 : 0.09) * (1.0F - progress)));
                 float innerRadius = outerRadius * 0.80F;
                 renderOrientedRing3D(consumer, matrix, innerCenter, wave.normalAxis,
-                        innerRadius, outerWidth * 0.55F, depthThick * 0.65F, 1.0F, 0.95F, 0.65F, alpha * 0.95F);
+                        innerRadius, outerWidth * 0.55F, depthThick * 0.65F, 1.0F, 0.95F, 0.65F, alpha * (isGiantRing ? 0.96F : 0.84F));
             } else {
                 // Ground landing / enemy ram shockwave ring
                 float outerR = Mth.lerp(eased, 0.55F, wave.maxRadius);
@@ -184,7 +184,6 @@ public class WarpShockwaveRenderer {
             Vec3 pIn1 = center.add(dir1.scale(rInner));
             Vec3 pOut1 = center.add(dir1.scale(rOuter));
 
-            // Radial disc face (double-sided)
             consumer.vertex(matrix, (float) pOut0.x, (float) pOut0.y, (float) pOut0.z).color(r, g, b, a).endVertex();
             consumer.vertex(matrix, (float) pIn0.x, (float) pIn0.y, (float) pIn0.z).color(r, g, b, a).endVertex();
             consumer.vertex(matrix, (float) pIn1.x, (float) pIn1.y, (float) pIn1.z).color(r, g, b, a).endVertex();
@@ -195,7 +194,6 @@ public class WarpShockwaveRenderer {
             consumer.vertex(matrix, (float) pIn0.x, (float) pIn0.y, (float) pIn0.z).color(r, g, b, a).endVertex();
             consumer.vertex(matrix, (float) pOut0.x, (float) pOut0.y, (float) pOut0.z).color(r, g, b, a).endVertex();
 
-            // Outer cylindrical band along flight axis (makes the ring thick & bold even from dead-side profile!)
             Vec3 fOut0 = pOut0.add(halfAxial);
             Vec3 bOut0 = pOut0.subtract(halfAxial);
             Vec3 fOut1 = pOut1.add(halfAxial);

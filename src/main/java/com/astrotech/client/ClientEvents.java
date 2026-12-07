@@ -4,7 +4,7 @@ import com.astrotech.AstroTechMod;
 import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.init.ModParticles;
 import com.astrotech.network.BoostStatePacket;
-import com.astrotech.network.LaserStatePacket;
+import com.astrotech.network.ClawStatePacket;
 import com.astrotech.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.ChatFormatting;
@@ -17,6 +17,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.RegisterParticleProvidersEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -48,9 +49,29 @@ public class ClientEvents {
     public static class ForgeBusEvents {
         private static boolean accelMode = false;
         private static boolean prevAltPressed = false;
-        private static boolean lastSyncedState = false;
-        private static boolean lastSyncedLaserState = false;
+        private static boolean lastSyncedBoostState = false;
+
+        private static boolean clawDeployed = false;
+        private static boolean prevRPressed = false;
+        private static int clawSpinCharge = 0;
+        private static boolean lastSyncedDeployed = false;
+        private static boolean lastSyncedOverdrive = false;
+        private static boolean lastSyncedLaser = false;
+
         private static Vec3 prevWheelCenter = null;
+
+        @SubscribeEvent
+        public static void onInteractionTriggered(InputEvent.InteractionKeyMappingTriggered event) {
+            if (!clawDeployed) return;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null && AstroFlightHandler.isWearingSuit(mc.player)) {
+                // Prevent accidental block breaking / block placing when operating the Detainer Claw Arms
+                if (event.isAttack() || event.isUseItem()) {
+                    event.setSwingHand(false);
+                    event.setCanceled(true);
+                }
+            }
+        }
 
         @SubscribeEvent
         public static void onClientTick(TickEvent.ClientTickEvent event) {
@@ -67,13 +88,23 @@ public class ClientEvents {
             if (!wearing) {
                 accelMode = false;
                 prevAltPressed = false;
+                clawDeployed = false;
+                prevRPressed = false;
+                clawSpinCharge = 0;
                 prevWheelCenter = null;
+
                 player.getPersistentData().putBoolean("astrotech_boost", false);
-                player.getPersistentData().putBoolean("astrotech_laser", false);
-                if (lastSyncedLaserState && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-                    lastSyncedLaserState = false;
+                player.getPersistentData().putBoolean("astrotech_claw_deployed", false);
+                player.getPersistentData().putBoolean("astrotech_claw_overdrive", false);
+                player.getPersistentData().putBoolean("astrotech_claw_laser", false);
+
+                if ((lastSyncedDeployed || lastSyncedOverdrive || lastSyncedLaser)
+                        && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
+                    lastSyncedDeployed = false;
+                    lastSyncedOverdrive = false;
+                    lastSyncedLaser = false;
                     try {
-                        ModNetwork.CHANNEL.sendToServer(new LaserStatePacket(false));
+                        ModNetwork.CHANNEL.sendToServer(new ClawStatePacket(false, false, false));
                     } catch (Throwable ignored) {
                     }
                 }
@@ -82,15 +113,21 @@ public class ClientEvents {
 
             boolean altCurrentlyDown = false;
             boolean spaceDown = false;
-            boolean rFiringDown = false;
+            boolean rCurrentlyDown = false;
+            boolean rightMouseDown = false;
+            boolean leftMouseDown = false;
+
             if (mc.screen == null && mc.getWindow() != null) {
                 long window = mc.getWindow().getWindow();
                 altCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_ALT)
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_ALT);
                 spaceDown = mc.options.keyJump.isDown();
-                rFiringDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_R);
+                rCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_R);
+                rightMouseDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_RIGHT) == GLFW.GLFW_PRESS;
+                leftMouseDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
             }
 
+            // 1) Alt Toggle Switch: Acceleration Mode
             if (altCurrentlyDown && !prevAltPressed) {
                 accelMode = !accelMode;
                 if (accelMode) {
@@ -109,22 +146,74 @@ public class ClientEvents {
             }
             prevAltPressed = altCurrentlyDown;
 
+            // 2) R Toggle Switch: Detainer Claw Arms Aiming & Speed Mode
+            if (rCurrentlyDown && !prevRPressed) {
+                clawDeployed = !clawDeployed;
+                clawSpinCharge = 0;
+                if (clawDeployed) {
+                    player.playSound(SoundEvents.PISTON_EXTEND, 0.85F, 1.25F);
+                    player.displayClientMessage(
+                            Component.literal("🦾 디테이너 집게팔 전개: ON (우클릭 가속 회전 후 좌클릭 레이저)")
+                                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD),
+                            true
+                    );
+                } else {
+                    player.playSound(SoundEvents.PISTON_CONTRACT, 0.85F, 1.10F);
+                    player.displayClientMessage(
+                            Component.literal("디테이너 집게팔 수납: OFF").withStyle(ChatFormatting.GRAY),
+                            true
+                    );
+                }
+            }
+            prevRPressed = rCurrentlyDown;
+
+            // 3) Claw Overdrive Spin (Right-Click hold) & Laser Firing (Left-Click hold AFTER Right-Click spin-up)
+            boolean clawOverdrive = false;
+            boolean clawLaserFiring = false;
+
+            if (clawDeployed) {
+                if (rightMouseDown) {
+                    clawSpinCharge = Math.min(30, clawSpinCharge + 1);
+                    if (clawSpinCharge == 3) {
+                        player.playSound(SoundEvents.BEACON_POWER_SELECT, 0.75F, 1.85F);
+                    }
+                } else if (!leftMouseDown && clawSpinCharge > 0) {
+                    clawSpinCharge = Math.max(0, clawSpinCharge - 1);
+                }
+
+                // Laser fires ONLY after Right-Click has spun up the claw arms (clawSpinCharge >= 3)
+                if (leftMouseDown && clawSpinCharge >= 3) {
+                    clawLaserFiring = true;
+                    // Keep overdrive spin roaring while firing the laser
+                    clawSpinCharge = Math.max(clawSpinCharge, 8);
+                }
+
+                clawOverdrive = rightMouseDown || clawLaserFiring || (clawSpinCharge >= 3);
+            } else {
+                clawSpinCharge = 0;
+            }
+
             player.getPersistentData().putBoolean("astrotech_boost", accelMode);
             player.getPersistentData().putBoolean("astrotech_up", spaceDown);
-            player.getPersistentData().putBoolean("astrotech_laser", rFiringDown);
+            player.getPersistentData().putBoolean("astrotech_claw_deployed", clawDeployed);
+            player.getPersistentData().putBoolean("astrotech_claw_overdrive", clawOverdrive);
+            player.getPersistentData().putBoolean("astrotech_claw_laser", clawLaserFiring);
 
-            if (accelMode != lastSyncedState && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-                lastSyncedState = accelMode;
+            if (accelMode != lastSyncedBoostState && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
+                lastSyncedBoostState = accelMode;
                 try {
                     ModNetwork.CHANNEL.sendToServer(new BoostStatePacket(accelMode));
                 } catch (Throwable ignored) {
                 }
             }
 
-            if (rFiringDown != lastSyncedLaserState && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-                lastSyncedLaserState = rFiringDown;
+            if ((clawDeployed != lastSyncedDeployed || clawOverdrive != lastSyncedOverdrive || clawLaserFiring != lastSyncedLaser)
+                    && mc.getConnection() != null && ModNetwork.CHANNEL != null) {
+                lastSyncedDeployed = clawDeployed;
+                lastSyncedOverdrive = clawOverdrive;
+                lastSyncedLaser = clawLaserFiring;
                 try {
-                    ModNetwork.CHANNEL.sendToServer(new LaserStatePacket(rFiringDown));
+                    ModNetwork.CHANNEL.sendToServer(new ClawStatePacket(clawDeployed, clawOverdrive, clawLaserFiring));
                 } catch (Throwable ignored) {
                 }
             }

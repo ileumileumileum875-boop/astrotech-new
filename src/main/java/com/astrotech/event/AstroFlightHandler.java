@@ -22,7 +22,10 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 @Mod.EventBusSubscriber(modid = AstroTechMod.MODID)
 public class AstroFlightHandler {
@@ -35,6 +38,11 @@ public class AstroFlightHandler {
     public static final double WARP_SHOCKWAVE_RADIUS = 7.5;
     public static final float WARP_SHOCKWAVE_DAMAGE = 28.0F;
     public static final int WARP_SHOCKWAVE_COOLDOWN_TICKS = 14;
+
+    public static final float DETAINER_RAM_DAMAGE = 35.0F;
+    public static final long DETAINER_RAM_TARGET_COOLDOWN_TICKS = 6L;
+
+    private static final Map<UUID, Map<UUID, Long>> DETAINER_RAM_COOLDOWNS = new HashMap<>();
 
     public static boolean isWearingSuit(Player player) {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
@@ -88,7 +96,13 @@ public class AstroFlightHandler {
             }
 
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
-                checkLandingAndCollisionShockwave(serverLevel, player, accelMode);
+                if (accelMode && ctrlSprint && player.getAbilities().flying) {
+                    Vec3 vel = player.getDeltaMovement();
+                    if (vel.length() >= 1.45) {
+                        handleDetainerWarpRam(serverLevel, player, vel);
+                    }
+                }
+                checkLandingShockwave(serverLevel, player, accelMode);
             }
         } else {
             if (!player.isCreative() && !player.isSpectator() && player.getAbilities().mayfly) {
@@ -96,10 +110,12 @@ public class AstroFlightHandler {
                 player.getAbilities().flying = false;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 player.getPersistentData().putBoolean("astrotech_ctrl", false);
+                player.getPersistentData().putBoolean("astrotech_has_wish", false);
                 player.getPersistentData().putBoolean("astrotech_was_moving", false);
                 player.getPersistentData().putBoolean("astrotech_was_airborne", false);
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
+                DETAINER_RAM_COOLDOWNS.remove(player.getUUID());
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
                 }
@@ -114,26 +130,76 @@ public class AstroFlightHandler {
         return ctrlSprint ? NORMAL_CTRL_FLIGHT_SPEED : NORMAL_ASTRO_FLIGHT_SPEED;
     }
 
-    public static void applyAstroAntiGravityFlight(Player player, boolean accelMode, boolean ctrlSprint) {
+    public static Vec3 computeLocalWishDirection(Player player) {
         float forwardInput = player.zza;
         float strafeInput = player.xxa;
         boolean ascending = player.getPersistentData().getBoolean("astrotech_up");
         boolean descending = player.isShiftKeyDown();
 
-        int jetLaunchTicks = player.getPersistentData().getInt("astrotech_jet_launch_ticks");
-        if (jetLaunchTicks > 0) {
-            player.getPersistentData().putInt("astrotech_jet_launch_ticks", jetLaunchTicks - 1);
+        Vec3 look = player.getLookAngle().normalize();
+        Vec3 horizForward = new Vec3(look.x, 0, look.z);
+        if (horizForward.lengthSqr() < 1.0E-4) {
+            horizForward = new Vec3(0, 0, 1);
+        } else {
+            horizForward = horizForward.normalize();
+        }
+        Vec3 left = new Vec3(horizForward.z, 0, -horizForward.x);
+
+        Vec3 moveDir = Vec3.ZERO;
+        if (Math.abs(forwardInput) > 0.05F) {
+            moveDir = moveDir.add(look.scale(Math.signum(forwardInput)));
+        }
+        if (Math.abs(strafeInput) > 0.05F) {
+            moveDir = moveDir.add(left.scale(Math.signum(strafeInput)));
+        }
+        if (ascending) {
+            moveDir = moveDir.add(0, 1.0, 0);
+        }
+        if (descending) {
+            moveDir = moveDir.add(0, -1.0, 0);
         }
 
-        boolean hasDirectionalInput = Math.abs(forwardInput) > 0.05F
-                || Math.abs(strafeInput) > 0.05F
-                || ascending
-                || descending;
+        if (moveDir.lengthSqr() > 1.0E-4) {
+            return moveDir.normalize();
+        }
+        return Vec3.ZERO;
+    }
 
-        // If Alt+Ctrl afterburner launch was just triggered without holding W yet, propel along look direction!
+    public static void applyAstroAntiGravityFlight(Player player, boolean accelMode, boolean ctrlSprint) {
+        var data = player.getPersistentData();
+        int jetLaunchTicks = data.getInt("astrotech_jet_launch_ticks");
+        if (jetLaunchTicks > 0) {
+            data.putInt("astrotech_jet_launch_ticks", jetLaunchTicks - 1);
+        }
+
+        Vec3 wishDir;
+        boolean hasDirectionalInput;
+        if (player.level().isClientSide) {
+            wishDir = computeLocalWishDirection(player);
+            hasDirectionalInput = wishDir.lengthSqr() > 1.0E-4;
+        } else {
+            hasDirectionalInput = data.getBoolean("astrotech_has_wish");
+            if (hasDirectionalInput) {
+                Vec3 synced = new Vec3(
+                        data.getDouble("astrotech_wish_x"),
+                        data.getDouble("astrotech_wish_y"),
+                        data.getDouble("astrotech_wish_z")
+                );
+                if (synced.lengthSqr() > 1.0E-4) {
+                    wishDir = synced.normalize();
+                } else {
+                    wishDir = Vec3.ZERO;
+                    hasDirectionalInput = false;
+                }
+            } else {
+                wishDir = Vec3.ZERO;
+            }
+        }
+
+        // If Alt+Ctrl afterburner launch was triggered with NO directional key pressed, propel along stored jetDir
         boolean autoJetPropel = accelMode && ctrlSprint && jetLaunchTicks > 0 && !hasDirectionalInput;
 
-        double curSpeed = player.getPersistentData().getDouble("astrotech_cur_speed");
+        double curSpeed = data.getDouble("astrotech_cur_speed");
 
         if (!hasDirectionalInput && !autoJetPropel) {
             if (curSpeed > 0.08) {
@@ -151,36 +217,21 @@ public class AstroFlightHandler {
                     }
                 }
             }
-            player.getPersistentData().putDouble("astrotech_cur_speed", curSpeed);
-            player.getPersistentData().putBoolean("astrotech_was_moving", false);
+            data.putDouble("astrotech_cur_speed", curSpeed);
+            data.putBoolean("astrotech_was_moving", false);
             return;
         }
 
-        Vec3 look = player.getLookAngle().normalize();
-        Vec3 horizForward = new Vec3(look.x, 0, look.z);
-        if (horizForward.lengthSqr() < 1.0E-4) {
-            horizForward = new Vec3(0, 0, 1);
-        } else {
-            horizForward = horizForward.normalize();
-        }
-        Vec3 left = new Vec3(horizForward.z, 0, -horizForward.x);
-
-        Vec3 moveDir = Vec3.ZERO;
+        Vec3 moveDir;
         if (autoJetPropel) {
-            moveDir = look;
+            Vec3 storedJet = new Vec3(
+                    data.getDouble("astrotech_jet_dir_x"),
+                    data.getDouble("astrotech_jet_dir_y"),
+                    data.getDouble("astrotech_jet_dir_z")
+            );
+            moveDir = storedJet.lengthSqr() > 1.0E-4 ? storedJet.normalize() : player.getLookAngle().normalize();
         } else {
-            if (Math.abs(forwardInput) > 0.05F) {
-                moveDir = moveDir.add(look.scale(Math.signum(forwardInput)));
-            }
-            if (Math.abs(strafeInput) > 0.05F) {
-                moveDir = moveDir.add(left.scale(Math.signum(strafeInput)));
-            }
-            if (ascending) {
-                moveDir = moveDir.add(0, 1.0, 0);
-            }
-            if (descending) {
-                moveDir = moveDir.add(0, -1.0, 0);
-            }
+            moveDir = wishDir;
         }
 
         if (moveDir.lengthSqr() > 1.0E-4) {
@@ -188,23 +239,101 @@ public class AstroFlightHandler {
 
             double targetSpeed = getTargetFlightSpeed(accelMode, ctrlSprint);
             if (accelMode && ctrlSprint && jetLaunchTicks > 0) {
-                // Instantaneous fighter-jet afterburner launch speed on Alt + Ctrl!
                 curSpeed = targetSpeed;
             } else {
                 double accelRate = (accelMode || ctrlSprint) ? 0.48 : 0.55;
                 curSpeed = Mth.lerp(accelRate, Math.max(curSpeed, 0.55), targetSpeed);
             }
-            player.getPersistentData().putDouble("astrotech_cur_speed", curSpeed);
+            data.putDouble("astrotech_cur_speed", curSpeed);
 
             player.setDeltaMovement(moveDir.scale(curSpeed));
             if (!player.level().isClientSide && (player.tickCount % 3 == 0 || curSpeed < targetSpeed * 0.92 || jetLaunchTicks > 0)) {
                 player.hurtMarked = true;
             }
-            player.getPersistentData().putBoolean("astrotech_was_moving", true);
+            data.putBoolean("astrotech_was_moving", true);
         }
     }
 
-    private static void checkLandingAndCollisionShockwave(ServerLevel level, Player player, boolean accelMode) {
+    /**
+     * Detainer Astro Toilet Hyperspace Ram (Skibidi Toilet 72 Part 2):
+     * Swept collision check while flying in Alt + Ctrl overdrive mode.
+     * Damages mobs along the flight path, launches them violently, and plays the heavy hyperspace ram sound.
+     */
+    private static void handleDetainerWarpRam(ServerLevel level, Player player, Vec3 velocity) {
+        long gameTime = level.getGameTime();
+        Map<UUID, Long> cooldowns = DETAINER_RAM_COOLDOWNS.computeIfAbsent(player.getUUID(), id -> new HashMap<>());
+        cooldowns.entrySet().removeIf(entry -> gameTime - entry.getValue() > 40L);
+
+        AABB sweptBox = player.getBoundingBox().expandTowards(velocity).inflate(1.25);
+        List<LivingEntity> targets = level.getEntitiesOfClass(
+                LivingEntity.class,
+                sweptBox,
+                e -> e != player && e.isAlive() && !e.isSpectator() && e != player.getVehicle() && !e.isAlliedTo(player)
+        );
+
+        if (targets.isEmpty()) {
+            return;
+        }
+
+        Vec3 knockDir = velocity.normalize();
+        boolean hitAny = false;
+        Vec3 impactCenter = player.position().add(0.0, 0.9, 0.0);
+
+        for (LivingEntity target : targets) {
+            Long lastHit = cooldowns.get(target.getUUID());
+            if (lastHit != null && (gameTime - lastHit) < DETAINER_RAM_TARGET_COOLDOWN_TICKS) {
+                continue;
+            }
+
+            cooldowns.put(target.getUUID(), gameTime);
+            target.invulnerableTime = 0;
+            target.hurt(player.damageSources().indirectMagic(player, player), DETAINER_RAM_DAMAGE);
+            target.invulnerableTime = 0;
+
+            target.setDeltaMovement(
+                    knockDir.x * 2.45,
+                    Math.max(0.68, knockDir.y * 1.6 + 0.55),
+                    knockDir.z * 2.45
+            );
+            target.hurtMarked = true;
+
+            Vec3 hitPos = target.position().add(0.0, target.getBbHeight() * 0.5, 0.0);
+            impactCenter = hitPos;
+
+            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                    ? ModParticles.ASTRO_SPARK.get()
+                    : ParticleTypes.FLAME;
+            level.sendParticles(spark, hitPos.x, hitPos.y, hitPos.z, 26, 0.55, 0.55, 0.55, 0.28);
+            level.sendParticles(ParticleTypes.FLAME, hitPos.x, hitPos.y, hitPos.z, 18, 0.50, 0.50, 0.50, 0.22);
+            level.sendParticles(ParticleTypes.EXPLOSION, hitPos.x, hitPos.y, hitPos.z, 2, 0.35, 0.35, 0.35, 0.02);
+            hitAny = true;
+        }
+
+        if (hitAny) {
+            playDetainerWarpRamSound(level, impactCenter);
+            if (ModNetwork.CHANNEL != null && player instanceof ServerPlayer) {
+                ModNetwork.CHANNEL.send(
+                        PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                        new WarpShockwavePacket(impactCenter.x, impactCenter.y, impactCenter.z, 4.8F, 10, true)
+                );
+            }
+        }
+    }
+
+    /**
+     * Multi-layered sound replicating Detainer Astro Toilet's hyperspace ram impacts
+     * against G-Toilet in Skibidi Toilet 72 (Part 2):
+     * Sub-bass warp boom + heavy metallic armor slam + high-pressure energy discharge.
+     */
+    private static void playDetainerWarpRamSound(ServerLevel level, Vec3 pos) {
+        level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 2.0F, 0.55F);
+        level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 1.40F, 0.52F);
+        level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.ZOMBIE_ATTACK_IRON_DOOR, SoundSource.PLAYERS, 1.45F, 0.58F);
+        level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.35F, 0.78F);
+        level.playSound(null, pos.x, pos.y, pos.z, SoundEvents.TRIDENT_THUNDER, SoundSource.PLAYERS, 1.30F, 0.65F);
+    }
+
+    private static void checkLandingShockwave(ServerLevel level, Player player, boolean accelMode) {
         int lastWaveTick = player.getPersistentData().getInt("astrotech_last_wave_tick");
         boolean onCooldown = (player.tickCount - lastWaveTick) < WARP_SHOCKWAVE_COOLDOWN_TICKS;
 
@@ -218,20 +347,7 @@ public class AstroFlightHandler {
                 player.getPersistentData().putBoolean("astrotech_was_airborne", false);
                 if (accelMode && !onCooldown) {
                     detonateWarpShockwave(level, player, player.getX(), player.getY() + 0.08, player.getZ());
-                    return;
                 }
-            }
-        }
-
-        Vec3 vel = player.getDeltaMovement();
-        double speed = vel.length();
-        if (accelMode && player.getAbilities().flying && !onGroundNow && speed > 1.35 && !onCooldown) {
-            AABB ramBox = player.getBoundingBox().expandTowards(vel.normalize().scale(1.35)).inflate(0.70);
-            List<LivingEntity> hitTargets = level.getEntitiesOfClass(LivingEntity.class, ramBox,
-                    e -> e != player && e.isAlive() && !e.isSpectator() && e != player.getVehicle());
-
-            if (!hitTargets.isEmpty()) {
-                detonateWarpShockwave(level, player, player.getX(), player.getY() + 0.85, player.getZ());
             }
         }
     }

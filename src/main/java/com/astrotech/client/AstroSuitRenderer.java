@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import software.bernie.geckolib.cache.object.GeoBone;
@@ -14,6 +15,12 @@ import software.bernie.geckolib.renderer.GeoArmorRenderer;
 public class AstroSuitRenderer extends GeoArmorRenderer<AstroSuitItem> {
     public AstroSuitRenderer() {
         super(new AstroSuitModel());
+    }
+
+    @Override
+    public RenderType getRenderType(AstroSuitItem animatable, ResourceLocation texture,
+                                    MultiBufferSource bufferSource, float partialTick) {
+        return RenderType.entityTranslucent(texture);
     }
 
     @Override
@@ -26,32 +33,30 @@ public class AstroSuitRenderer extends GeoArmorRenderer<AstroSuitItem> {
         if (entity == null) {
             entity = Minecraft.getInstance().player;
         }
-        boolean accelMode = false;
-        if (entity instanceof Player player) {
-            accelMode = player.getPersistentData().getBoolean("astrotech_boost");
-        }
-
-        float ticks = (System.currentTimeMillis() % 1000000L) / 50.0F;
+        boolean accelMode = (entity instanceof Player player) && player.getPersistentData().getBoolean("astrotech_boost");
+        double elapsedSec = System.nanoTime() / 1_000_000_000.0;
+        float twoPi = (float) (Math.PI * 2.0);
 
         if ("front_core_spinner".equals(name)) {
-            float speed = accelMode ? 1.35F : 0.38F;
-            float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
-            bone.setRotZ(angle);
-        } else if ("back_antigrav_wheel".equals(name)) {
-            float speed = accelMode ? 1.25F : 0.35F;
-            float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
-            bone.setRotZ(-angle);
-        } else if ("back_energy_vortex".equals(name)) {
-            float speed = accelMode ? 2.10F : 0.62F;
-            float angle = (ticks * speed) % ((float) (Math.PI * 2.0));
-            bone.setRotZ(angle);
-            float pulseFreq = accelMode ? 0.55F : 0.22F;
-            float pulseScale = 1.0F + (float) Math.sin(ticks * pulseFreq) * (accelMode ? 0.08F : 0.04F);
-            bone.setScaleX(pulseScale);
-            bone.setScaleY(pulseScale);
+            float speed = accelMode ? 9.5F : 2.8F;
+            bone.setRotZ((float) ((elapsedSec * speed) % twoPi));
+            super.renderRecursively(poseStack, animatable, bone, renderType, bufferSource, buffer, isReRender,
+                    partialTick, 15728880, packedOverlay, red, green, blue, alpha);
+        } else if ("back_orange_energy".equals(name)) {
+            float speed = accelMode ? 8.0F : 2.2F;
+            bone.setRotZ(-(float) ((elapsedSec * speed) % twoPi));
+            RenderType translucentType = RenderType.entityTranslucent(this.getTextureLocation(animatable));
+            VertexConsumer translucentBuffer = bufferSource.getBuffer(translucentType);
+            super.renderRecursively(poseStack, animatable, bone, translucentType, bufferSource, translucentBuffer, isReRender,
+                    partialTick, 15728880, packedOverlay, red, green, blue, 0.72F);
+        } else if ("back_energy_lines".equals(name)) {
+            float speed = accelMode ? 11.5F : 3.2F;
+            bone.setRotZ((float) ((elapsedSec * speed) % twoPi));
+            super.renderRecursively(poseStack, animatable, bone, renderType, bufferSource, buffer, isReRender,
+                    partialTick, 15728880, packedOverlay, red, green, blue, alpha);
+        } else {
+            super.renderRecursively(poseStack, animatable, bone, renderType, bufferSource, buffer, isReRender,
+                    partialTick, packedLight, packedOverlay, red, green, blue, alpha);
         }
-
-        super.renderRecursively(poseStack, animatable, bone, renderType, bufferSource, buffer, isReRender,
-                partialTick, packedLight, packedOverlay, red, green, blue, alpha);
     }
 }

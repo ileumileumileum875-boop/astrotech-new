@@ -27,6 +27,9 @@ public class ClientEvents {
             if (ModParticles.ASTRO_SPARK.isPresent()) {
                 event.registerSpriteSet(ModParticles.ASTRO_SPARK.get(), AstroSparkParticle.Provider::new);
             }
+            if (ModParticles.ASTRO_STREAK.isPresent()) {
+                event.registerSpriteSet(ModParticles.ASTRO_STREAK.get(), AstroStreakParticle.Provider::new);
+            }
         }
     }
 

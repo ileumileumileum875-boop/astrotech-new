@@ -16,14 +16,14 @@ public class AstroSparkParticle extends TextureSheetParticle {
                                  double xd, double yd, double zd, SpriteSet sprites) {
         super(level, x, y, z, xd, yd, zd);
         this.sprites = sprites;
-        this.friction = 0.88F;
+        this.friction = 0.72F;
         this.gravity = 0.0F;
         this.hasPhysics = false;
         this.xd = xd;
         this.yd = yd;
         this.zd = zd;
-        this.quadSize = 0.24F + this.random.nextFloat() * 0.18F;
-        this.lifetime = 8 + this.random.nextInt(8);
+        this.quadSize = 0.075F + this.random.nextFloat() * 0.045F;
+        this.lifetime = 5 + this.random.nextInt(5);
         this.rCol = 1.0F;
         this.gCol = 0.72F + this.random.nextFloat() * 0.25F;
         this.bCol = 0.2F;

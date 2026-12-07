@@ -13,4 +13,7 @@ public class ModParticles {
 
     public static final RegistryObject<SimpleParticleType> ASTRO_SPARK =
             PARTICLE_TYPES.register("astro_spark", () -> new SimpleParticleType(true));
+
+    public static final RegistryObject<SimpleParticleType> ASTRO_STREAK =
+            PARTICLE_TYPES.register("astro_streak", () -> new SimpleParticleType(true));
 }

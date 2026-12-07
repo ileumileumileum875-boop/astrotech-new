@@ -39,8 +39,8 @@ public class AstroFlightHandler {
     public static Vec3 getCoreCenterPos(Player player) {
         float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
         Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
-        double yOffset = player.isCrouching() ? 0.96 : 1.15625;
-        return new Vec3(player.getX(), player.getY() + yOffset, player.getZ()).add(forward.scale(0.28));
+        double yOffset = player.isCrouching() ? 0.98 : 1.175;
+        return new Vec3(player.getX(), player.getY() + yOffset, player.getZ()).add(forward.scale(0.26));
     }
 
     @SubscribeEvent

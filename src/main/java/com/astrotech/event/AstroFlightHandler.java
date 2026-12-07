@@ -28,7 +28,10 @@ import java.util.List;
 public class AstroFlightHandler {
 
     public static final double NORMAL_ASTRO_FLIGHT_SPEED = 1.15;
-    public static final double WARP_ACCEL_MAX_SPEED = 3.45;
+    public static final double NORMAL_CTRL_FLIGHT_SPEED = 1.85;
+    public static final double WARP_ACCEL_SPEED = 3.45;
+    public static final double WARP_CTRL_OVERDRIVE_SPEED = 4.40;
+
     public static final double WARP_SHOCKWAVE_RADIUS = 7.5;
     public static final float WARP_SHOCKWAVE_DAMAGE = 28.0F;
     public static final int WARP_SHOCKWAVE_COOLDOWN_TICKS = 14;
@@ -74,16 +77,15 @@ public class AstroFlightHandler {
             player.fallDistance = 0.0F;
 
             boolean accelMode = player.getPersistentData().getBoolean("astrotech_boost");
+            boolean ctrlSprint = player.getPersistentData().getBoolean("astrotech_ctrl") || player.isSprinting();
 
-            // Enhanced responsive anti-gravity flight physics (both normal & Alt acceleration modes)
             if (player.getAbilities().flying) {
-                applyAstroAntiGravityFlight(player, accelMode);
+                applyAstroAntiGravityFlight(player, accelMode, ctrlSprint);
             } else {
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 player.getPersistentData().putBoolean("astrotech_was_moving", false);
             }
 
-            // Server-side ground landing & enemy collision shockwave detection
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel) {
                 checkLandingAndCollisionShockwave(serverLevel, player, accelMode);
             }
@@ -92,6 +94,7 @@ public class AstroFlightHandler {
                 player.getAbilities().mayfly = false;
                 player.getAbilities().flying = false;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
+                player.getPersistentData().putBoolean("astrotech_ctrl", false);
                 player.getPersistentData().putBoolean("astrotech_was_moving", false);
                 player.getPersistentData().putBoolean("astrotech_was_airborne", false);
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
@@ -102,11 +105,14 @@ public class AstroFlightHandler {
         }
     }
 
-    /**
-     * Progressive acceleration + smooth zero-inertia air-brake.
-     * Runs identically on client and server to prevent camera rubber-banding.
-     */
-    public static void applyAstroAntiGravityFlight(Player player, boolean accelMode) {
+    public static double getTargetFlightSpeed(boolean accelMode, boolean ctrlSprint) {
+        if (accelMode) {
+            return ctrlSprint ? WARP_CTRL_OVERDRIVE_SPEED : WARP_ACCEL_SPEED;
+        }
+        return ctrlSprint ? NORMAL_CTRL_FLIGHT_SPEED : NORMAL_ASTRO_FLIGHT_SPEED;
+    }
+
+    public static void applyAstroAntiGravityFlight(Player player, boolean accelMode, boolean ctrlSprint) {
         float forwardInput = player.zza;
         float strafeInput = player.xxa;
         boolean ascending = player.getPersistentData().getBoolean("astrotech_up");
@@ -120,7 +126,6 @@ public class AstroFlightHandler {
         double curSpeed = player.getPersistentData().getDouble("astrotech_cur_speed");
 
         if (!hasInput) {
-            // Smooth 3-tick zero-inertia air brake down to a crisp mid-air hover
             if (curSpeed > 0.08) {
                 curSpeed *= 0.36;
                 Vec3 vel = player.getDeltaMovement();
@@ -167,9 +172,8 @@ public class AstroFlightHandler {
         if (moveDir.lengthSqr() > 1.0E-4) {
             moveDir = moveDir.normalize();
 
-            double targetSpeed = accelMode ? WARP_ACCEL_MAX_SPEED : NORMAL_ASTRO_FLIGHT_SPEED;
-            // Progressive surge: quickly ramps up in ~3-4 ticks instead of jarring 1-tick teleport snap
-            double accelRate = accelMode ? 0.44 : 0.55;
+            double targetSpeed = getTargetFlightSpeed(accelMode, ctrlSprint);
+            double accelRate = (accelMode || ctrlSprint) ? 0.44 : 0.55;
             curSpeed = Mth.lerp(accelRate, Math.max(curSpeed, 0.55), targetSpeed);
             player.getPersistentData().putDouble("astrotech_cur_speed", curSpeed);
 
@@ -181,12 +185,6 @@ public class AstroFlightHandler {
         }
     }
 
-    /**
-     * Triggers the Warp Shockwave ONLY when:
-     * 1) Landing on solid ground after being airborne in Alt Acceleration Mode (`wasAirborne && player.onGround()`), OR
-     * 2) Physically colliding with an enemy mob while flying at high warp speed.
-     * Pressing or releasing Shift in mid-air will NEVER spawn a shockwave.
-     */
     private static void checkLandingAndCollisionShockwave(ServerLevel level, Player player, boolean accelMode) {
         int lastWaveTick = player.getPersistentData().getInt("astrotech_last_wave_tick");
         boolean onCooldown = (player.tickCount - lastWaveTick) < WARP_SHOCKWAVE_COOLDOWN_TICKS;
@@ -195,10 +193,8 @@ public class AstroFlightHandler {
         boolean wasAirborne = player.getPersistentData().getBoolean("astrotech_was_airborne");
 
         if (!onGroundNow) {
-            // Player is in mid-air: mark airborne, never emit shockwave while airborne from Shift
             player.getPersistentData().putBoolean("astrotech_was_airborne", true);
         } else {
-            // Player is standing/touching ground
             if (wasAirborne) {
                 player.getPersistentData().putBoolean("astrotech_was_airborne", false);
                 if (accelMode && !onCooldown) {
@@ -208,7 +204,6 @@ public class AstroFlightHandler {
             }
         }
 
-        // High-speed physical enemy ram collision while warp flying in mid-air
         Vec3 vel = player.getDeltaMovement();
         double speed = vel.length();
         if (accelMode && player.getAbilities().flying && !onGroundNow && speed > 1.35 && !onCooldown) {

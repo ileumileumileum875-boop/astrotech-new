@@ -29,7 +29,7 @@ public class WarpShockwaveRenderer {
         final float maxRadius;
         final int maxAge;
         final boolean heavyImpact;
-        final Vec3 normalAxis; // null = horizontal ground slam ring; non-null = directional warp wake ring
+        final Vec3 normalAxis; // null = horizontal ground landing ring; non-null = directional supersonic wake ring
         int age = 0;
 
         ShockwaveInstance(double x, double y, double z, float maxRadius, int maxAge, boolean heavyImpact, Vec3 normalAxis) {
@@ -60,7 +60,7 @@ public class WarpShockwaveRenderer {
     public static void spawnDirectionalWakeRing(Vec3 pos, Vec3 flightDir, float maxRadius, int durationTicks) {
         Vec3 norm = flightDir.lengthSqr() > 1.0E-4 ? flightDir.normalize() : new Vec3(0.0, 0.0, 1.0);
         synchronized (ACTIVE_WAVES) {
-            if (ACTIVE_WAVES.size() > 36) {
+            if (ACTIVE_WAVES.size() > 42) {
                 ACTIVE_WAVES.remove(0);
             }
             ACTIVE_WAVES.add(new ShockwaveInstance(pos.x, pos.y, pos.z, maxRadius, durationTicks, false, norm));
@@ -112,16 +112,24 @@ public class WarpShockwaveRenderer {
         for (ShockwaveInstance wave : snapshot) {
             float progress = Mth.clamp((wave.age + partialTicks) / (float) wave.maxAge, 0.0F, 1.0F);
             float eased = 1.0F - (1.0F - progress) * (1.0F - progress);
-            float alpha = (1.0F - progress) * (1.0F - progress * 0.35F);
+            float alpha = (1.0F - progress) * (1.0F - progress * 0.25F);
 
             if (wave.normalAxis != null) {
-                // Directional supersonic wake ring left behind during warp flight
-                float radius = Mth.lerp(eased, 0.72F, wave.maxRadius);
-                float width = Mth.lerp(progress, 0.16F, 0.025F);
-                renderOrientedRing(consumer, matrix, new Vec3(wave.x, wave.y, wave.z), wave.normalAxis,
-                        radius, width, 1.0F, 0.58F, 0.08F, alpha * 0.68F);
-                renderOrientedRing(consumer, matrix, new Vec3(wave.x, wave.y, wave.z), wave.normalAxis,
-                        radius * 0.88F, width * 0.45F, 1.0F, 0.94F, 0.62F, alpha * 0.80F);
+                // Large, thick, double-layered supersonic Mach shock ring perpendicular to flight direction
+                Vec3 center = new Vec3(wave.x, wave.y, wave.z);
+                float outerRadius = Mth.lerp(eased, 1.15F, wave.maxRadius);
+                float outerWidth = Mth.lerp(progress, 0.42F, 0.07F);
+                float depthThick = Mth.lerp(progress, 0.26F, 0.04F);
+
+                // Outer fiery orange shock ring (3D ribbon + axial collar)
+                renderOrientedRing3D(consumer, matrix, center, wave.normalAxis,
+                        outerRadius, outerWidth, depthThick, 1.0F, 0.46F, 0.02F, alpha * 0.82F);
+
+                // Inner white-gold core sonic ring slightly ahead along flight axis
+                Vec3 innerCenter = center.add(wave.normalAxis.scale(0.18 * (1.0F - progress)));
+                float innerRadius = outerRadius * 0.80F;
+                renderOrientedRing3D(consumer, matrix, innerCenter, wave.normalAxis,
+                        innerRadius, outerWidth * 0.55F, depthThick * 0.65F, 1.0F, 0.95F, 0.65F, alpha * 0.95F);
             } else {
                 // Ground landing / enemy ram shockwave ring
                 float outerR = Mth.lerp(eased, 0.55F, wave.maxRadius);
@@ -146,17 +154,18 @@ public class WarpShockwaveRenderer {
         bufferSource.endBatch(RenderType.lightning());
     }
 
-    private static void renderOrientedRing(VertexConsumer consumer, Matrix4f matrix,
-                                         Vec3 center, Vec3 normal,
-                                         float radius, float radialWidth,
-                                         float r, float g, float b, float a) {
+    private static void renderOrientedRing3D(VertexConsumer consumer, Matrix4f matrix,
+                                           Vec3 center, Vec3 normal,
+                                           float radius, float radialWidth, float axialDepth,
+                                           float r, float g, float b, float a) {
         if (radius < 0.05F || a <= 0.01F) return;
 
         Vec3 ref = Math.abs(normal.y) > 0.92 ? new Vec3(1.0, 0.0, 0.0) : new Vec3(0.0, 1.0, 0.0);
         Vec3 u = normal.cross(ref).normalize();
         Vec3 v = normal.cross(u).normalize();
+        Vec3 halfAxial = normal.scale(axialDepth * 0.5F);
 
-        int segments = 32;
+        int segments = 40;
         float rOuter = radius + radialWidth * 0.5F;
         float rInner = Math.max(0.05F, radius - radialWidth * 0.5F);
 
@@ -175,6 +184,7 @@ public class WarpShockwaveRenderer {
             Vec3 pIn1 = center.add(dir1.scale(rInner));
             Vec3 pOut1 = center.add(dir1.scale(rOuter));
 
+            // Radial disc face (double-sided)
             consumer.vertex(matrix, (float) pOut0.x, (float) pOut0.y, (float) pOut0.z).color(r, g, b, a).endVertex();
             consumer.vertex(matrix, (float) pIn0.x, (float) pIn0.y, (float) pIn0.z).color(r, g, b, a).endVertex();
             consumer.vertex(matrix, (float) pIn1.x, (float) pIn1.y, (float) pIn1.z).color(r, g, b, a).endVertex();
@@ -184,6 +194,22 @@ public class WarpShockwaveRenderer {
             consumer.vertex(matrix, (float) pIn1.x, (float) pIn1.y, (float) pIn1.z).color(r, g, b, a).endVertex();
             consumer.vertex(matrix, (float) pIn0.x, (float) pIn0.y, (float) pIn0.z).color(r, g, b, a).endVertex();
             consumer.vertex(matrix, (float) pOut0.x, (float) pOut0.y, (float) pOut0.z).color(r, g, b, a).endVertex();
+
+            // Outer cylindrical band along flight axis (makes the ring thick & bold even from dead-side profile!)
+            Vec3 fOut0 = pOut0.add(halfAxial);
+            Vec3 bOut0 = pOut0.subtract(halfAxial);
+            Vec3 fOut1 = pOut1.add(halfAxial);
+            Vec3 bOut1 = pOut1.subtract(halfAxial);
+
+            consumer.vertex(matrix, (float) fOut0.x, (float) fOut0.y, (float) fOut0.z).color(r, g, b, a * 0.85F).endVertex();
+            consumer.vertex(matrix, (float) bOut0.x, (float) bOut0.y, (float) bOut0.z).color(r, g, b, a * 0.85F).endVertex();
+            consumer.vertex(matrix, (float) bOut1.x, (float) bOut1.y, (float) bOut1.z).color(r, g, b, a * 0.85F).endVertex();
+            consumer.vertex(matrix, (float) fOut1.x, (float) fOut1.y, (float) fOut1.z).color(r, g, b, a * 0.85F).endVertex();
+
+            consumer.vertex(matrix, (float) fOut1.x, (float) fOut1.y, (float) fOut1.z).color(r, g, b, a * 0.85F).endVertex();
+            consumer.vertex(matrix, (float) bOut1.x, (float) bOut1.y, (float) bOut1.z).color(r, g, b, a * 0.85F).endVertex();
+            consumer.vertex(matrix, (float) bOut0.x, (float) bOut0.y, (float) bOut0.z).color(r, g, b, a * 0.85F).endVertex();
+            consumer.vertex(matrix, (float) fOut0.x, (float) fOut0.y, (float) fOut0.z).color(r, g, b, a * 0.85F).endVertex();
         }
     }
 

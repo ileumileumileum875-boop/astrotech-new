@@ -143,7 +143,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
 
         float dt = st.initialized ? Mth.clamp((nowNano - st.lastNano) / 1_000_000_000.0F, 0.001F, 0.08F) : 0.05F;
         st.lastNano = nowNano;
-        float blend = 1.0F - (float) Math.exp(-13.5F * dt); // Smooth organic multi-joint damping
+        float blend = 1.0F - (float) Math.exp(-14.0F * dt);
 
         float targetMountX, targetMountY, targetMountZ;
         float targetBoomX, targetBoomY;
@@ -156,7 +156,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         float targetSideProng;
 
         if (!clawAim) {
-            // R OFF: Folded neatly above/behind shoulders, NO rotation!
+            // R OFF: Folded neatly above/behind shoulders, NO rotation
             targetMountX = -0.35F;
             targetMountY = sign * 0.42F;
             targetMountZ = sign * 0.14F;
@@ -168,34 +168,33 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetGimbalX = 0.0F;
             targetGimbalY = 0.0F;
             targetGimbalZ = 0.0F;
-            spinAngularVel = 0.0F; // Strictly NO rotation when R is OFF
+            spinAngularVel = 0.0F;
             targetJawOpen = 0.0F;
             targetJawTip = 0.0F;
             targetSideProng = -sign * 0.38F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Form the exact interlocking hexagonal double-claw cage in front (matching image_1a7c60.jpg!)
-            // Two top emitter discs sit side-by-side at top, two bottom emitter discs at bottom,
-            // C-frames angled inward to trap the incoming beam!
-            targetMountX = -headPitchRad * 0.72F - 0.18F;
-            targetMountY = -sign * 0.44F;
-            targetMountZ = -sign * 0.12F;
-            targetBoomX = -0.18F;
-            targetBoomY = -sign * 0.14F;
-            targetElbowX = 0.36F;
-            targetElbowY = sign * 0.24F;
-            targetForearmX = -0.14F;
-            targetGimbalX = -headPitchRad * 0.28F;
-            targetGimbalY = sign * 0.34F; // Angle claw frame face toward center trap
-            targetGimbalZ = -sign * 0.16F; // Slight inward hexagonal tilt
-            spinAngularVel = 0.0F; // Lock upright so top & bottom emitter pads form the double-gate!
-            targetJawOpen = 0.32F;
-            targetJawTip = -0.26F; // Tip hinges bend horizontally so emitter discs stay flat top & bottom
-            targetSideProng = -sign * 0.52F; // Side prongs flare outward like image_1a7c60.jpg
+            // Turn both C-shaped ("ㄷ") claws 90 degrees sideways toward each other in front of the player
+            // (Right claw +90 deg Y -> "⊐", Left claw -90 deg Y -> "⊏") so their top & bottom prongs
+            // meet to form a clean SQUARE ("□") frame!
+            targetMountX = -headPitchRad * 0.55F - 0.24F;
+            targetMountY = -sign * 0.34F;
+            targetMountZ = -sign * 0.08F;
+            targetBoomX = -0.10F;
+            targetBoomY = -sign * 0.12F;
+            targetElbowX = 0.34F;
+            targetElbowY = sign * 0.18F;
+            targetForearmX = -0.10F;
+            targetGimbalX = 0.0F;
+            targetGimbalY = -sign * ((float) (Math.PI * 0.5)); // +/-90 deg sideways turn: "⊏" + "⊐" = Square!
+            targetGimbalZ = 0.0F;
+            spinAngularVel = 0.0F;
+            targetJawOpen = 0.0F;   // Keep 90-degree right angles on the "ㄷ" bracket
+            targetJawTip = 0.0F;
+            targetSideProng = -sign * 0.55F;
         } else if (clawFiring) {
-            // R ON + Firing continuous rapid-ticking laser beam:
-            // Claws locked forward along look direction, vibrating & spinning steadily
-            float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.025F;
+            // R ON + Firing continuous laser beam until Left-Click release
+            float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.022F;
             targetMountX = -headPitchRad * 0.65F + jitter;
             targetMountY = -sign * 0.14F;
             targetMountZ = 0.0F;
@@ -207,13 +206,12 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetGimbalX = -headPitchRad * 0.35F;
             targetGimbalY = sign * 0.10F;
             targetGimbalZ = 0.0F;
-            spinAngularVel = 12.0F * -sign;
-            targetJawOpen = 0.28F;
-            targetJawTip = -0.18F;
+            spinAngularVel = 13.5F * -sign;
+            targetJawOpen = 0.26F;
+            targetJawTip = -0.16F;
             targetSideProng = -sign * 0.45F;
         } else if (clawCharging) {
-            // R ON + Left-Click 2.0s Charging:
-            // Mechanical arms track look direction and spin wrists rapidly as the energy orb grows!
+            // R ON + Left-Click 2.0s Charging: spin wrists rapidly as the energy sphere grows
             float chargeRatio = Mth.clamp(chargeTicks / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
             targetMountX = -headPitchRad * 0.65F;
             targetMountY = -sign * 0.16F;
@@ -231,8 +229,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetJawTip = -0.10F - 0.12F * chargeRatio;
             targetSideProng = -sign * 0.42F;
         } else {
-            // R ON (Active Aim Mode):
-            // Deployed above/beside shoulders, tracking player's look direction, and rotating SLOWLY!
+            // R ON (Active Aim Switch): deployed above shoulders, tracking player's look direction, rotating slowly
             float subtleBreath = (float) Math.sin(elapsedSec * 2.2 + sign) * 0.04F;
             targetMountX = -headPitchRad * 0.62F + subtleBreath;
             targetMountY = -sign * 0.08F;
@@ -245,7 +242,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetGimbalX = -headPitchRad * 0.38F;
             targetGimbalY = sign * 0.06F;
             targetGimbalZ = 0.0F;
-            spinAngularVel = 1.15F * -sign; // Slow, menacing continuous rotation when R is ON!
+            spinAngularVel = 1.15F * -sign;
             targetJawOpen = 0.08F;
             targetJawTip = -0.05F;
             targetSideProng = -sign * 0.38F;
@@ -285,7 +282,6 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         }
 
         if (clawAbsorbing) {
-            // Smoothly return wrist roll to 0 (upright double-claw gate)
             float diff = Mth.wrapDegrees((0.0F - st.wristRoll) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
             st.wristRoll += diff * blend;
         } else if (Math.abs(spinAngularVel) > 0.001F) {

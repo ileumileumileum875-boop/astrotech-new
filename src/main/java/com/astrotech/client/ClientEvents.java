@@ -471,28 +471,24 @@ public class ClientEvents {
                     player.playSound(SoundEvents.PISTON_CONTRACT, 0.75F, 1.20F);
                 }
 
-                // R switch is ON -> Left-Click Hold (2.0s = 40 ticks) charges growing orb -> Continuous Rapid Laser Barrage!
+                // R switch is ON -> Left-Click Hold (2.0s = 40 ticks) charges growing orb -> Continuous Rapid Laser until release!
                 if (clawAbsorbing) {
                     leftHoldTicks = 0;
                     clawChargeTicks = 0;
-                    clawFiringTicks = 0;
-                } else if (clawFiringTicks > 0) {
-                    // Currently firing the rapid multi-hit continuous laser barrage ("드르르르륵")!
-                    if (!leftMouseDown || (clientCoreEnergy + clientExtraEnergy) <= 0.5F) {
-                        clawFiringTicks = 0;
+                    clawFiringActive = false;
+                } else if (clawFiringActive) {
+                    // Keep firing continuously until Left-Click is released or energy runs out!
+                    if (!leftMouseDown || clientOverheatTicks > 0 || (clientCoreEnergy + clientExtraEnergy) <= 0.1F) {
+                        clawFiringActive = false;
                         leftHoldTicks = 0;
                     } else {
-                        clawFiringTicks--;
                         isFiringNow = true;
-                        if (clawFiringTicks == 0) {
-                            leftHoldTicks = -6;
-                        }
                     }
                 } else if (leftMouseDown) {
                     leftHoldTicks++;
                     if (leftHoldTicks >= 3) {
                         float totalAvailableEnergy = clientCoreEnergy + clientExtraEnergy;
-                        if (totalAvailableEnergy >= 8.0F || !isClientCoreOverheated()) {
+                        if (clientOverheatTicks == 0 && totalAvailableEnergy >= 5.0F) {
                             isChargingNow = true;
                             clawChargeTicks++;
 
@@ -504,10 +500,10 @@ public class ClientEvents {
                             }
 
                             if (clawChargeTicks >= AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS) {
-                                // 2.0s charge complete -> enter continuous rapid-fire laser barrage!
+                                // 2.0s charge complete -> fire continuously until Left-Click is released!
                                 clawChargeTicks = 0;
                                 isChargingNow = false;
-                                clawFiringTicks = AstroFlightHandler.CLAW_BEAM_DURATION_TICKS;
+                                clawFiringActive = true;
                                 isFiringNow = true;
                                 player.playSound(SoundEvents.WARDEN_SONIC_BOOM, 1.10F, 1.35F);
                             }
@@ -518,6 +514,7 @@ public class ClientEvents {
                 } else {
                     leftHoldTicks = 0;
                     clawChargeTicks = 0;
+                    clawFiringActive = false;
                     isChargingNow = false;
                 }
             }

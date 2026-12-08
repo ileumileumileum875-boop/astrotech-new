@@ -71,9 +71,8 @@ public class AstroFlightHandler {
 
     // Detainer Mechanical Claw Constants
     public static final int CLAW_CHARGE_REQUIRED_TICKS = 40; // 2.0 seconds (40 ticks)
-    public static final int CLAW_BEAM_DURATION_TICKS = 44;   // 2.2 seconds continuous rapid-ticking barrage
     public static final float CLAW_BEAM_TICK_DAMAGE = 6.5F;  // Applied every 2 ticks with invulnerableTime = 0
-    public static final float CLAW_BEAM_DRAIN_PER_TICK = 0.65F;
+    public static final float CLAW_BEAM_DRAIN_PER_TICK = 1.15F; // Drains Extra Energy first, then CORE energy until release
 
     private static final Map<UUID, Map<UUID, Long>> DETAINER_RAM_COOLDOWNS = new HashMap<>();
 
@@ -282,7 +281,11 @@ public class AstroFlightHandler {
             }
         }
 
-        consumeCoreEnergy(player, CLAW_BEAM_DRAIN_PER_TICK, false);
+        consumeCoreEnergy(player, CLAW_BEAM_DRAIN_PER_TICK, true);
+        if (isCoreOverheated(player) && getExtraEnergy(player) <= 0.05F) {
+            data.putBoolean("astrotech_claw_firing", false);
+            return;
+        }
 
         // Rapid "드르르르륵" damage & crackle pulse every 2 ticks (0.1s)
         if (player.tickCount % 2 == 0) {
@@ -574,7 +577,7 @@ public class AstroFlightHandler {
                     return;
                 }
             }
-        } else {
+        } else if (!data.getBoolean("astrotech_claw_firing")) {
             if (energy < CORE_MAX_ENERGY) {
                 float next = Math.min(CORE_MAX_ENERGY, energy + CORE_RECHARGE_PER_TICK);
                 data.putFloat("astrotech_core_energy", next);

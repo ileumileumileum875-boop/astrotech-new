@@ -208,8 +208,8 @@ public class DetainerArmAndLaserRenderer {
 
         // 3) Right-Click Energy Absorption core inside the lowered square ("□") double-claw frame
         if (absorbing) {
-            Vec3 lowBase = new Vec3(px, py + (player.isCrouching() ? 1.18 : 1.40), pz);
-            Vec3 trapCenter = lowBase.add(look.scale(0.88));
+            Vec3 lowBase = new Vec3(px, py + (player.isCrouching() ? 0.94 : 1.14), pz);
+            Vec3 trapCenter = lowBase.add(look.scale(0.62));
             float corePulse = 0.92F + 0.14F * (float) Math.sin(elapsedSec * 28.0);
             renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.24F * corePulse, 0.15F, 0.62F, 1.0F, 0.55F);
             renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.13F * corePulse, 0.72F, 0.92F, 1.0F, 0.90F);

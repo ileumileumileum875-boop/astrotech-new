@@ -75,7 +75,7 @@ public class ClientEvents {
         private static boolean prevRPressed = false;
         private static int leftHoldTicks = 0;
         private static int clawChargeTicks = 0;
-        private static int clawFiringTicks = 0;
+        private static int clawFiringActive = false;
         private static boolean clawAbsorbing = false;
         private static boolean lastSyncedClawAim = false;
         private static boolean lastSyncedClawCharging = false;
@@ -337,7 +337,7 @@ public class ClientEvents {
                 prevRPressed = false;
                 leftHoldTicks = 0;
                 clawChargeTicks = 0;
-                clawFiringTicks = 0;
+                clawFiringActive = false;
                 clawAbsorbing = false;
                 return;
             }
@@ -352,7 +352,7 @@ public class ClientEvents {
                 clawAimMode = false;
                 leftHoldTicks = 0;
                 clawChargeTicks = 0;
-                clawFiringTicks = 0;
+                clawFiringActive = false;
                 clawAbsorbing = false;
                 prevWheelCenter = null;
                 currentBodyLean = 0.0F;
@@ -444,7 +444,7 @@ public class ClientEvents {
                     // Turning R OFF immediately cancels charging, firing, and absorption
                     leftHoldTicks = 0;
                     clawChargeTicks = 0;
-                    clawFiringTicks = 0;
+                    clawFiringActive = false;
                     clawAbsorbing = false;
                     player.playSound(SoundEvents.PISTON_CONTRACT, 0.85F, 1.25F);
                 }
@@ -460,7 +460,7 @@ public class ClientEvents {
                 clawAbsorbing = false;
                 leftHoldTicks = 0;
                 clawChargeTicks = 0;
-                clawFiringTicks = 0;
+                clawFiringActive = false;
             } else {
                 // R switch is ON -> Right-Click deploys front hexagonal double-claw cage for Energy Absorption
                 clawAbsorbing = rightMouseDown && !player.isUsingItem();

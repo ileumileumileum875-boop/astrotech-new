@@ -39,6 +39,9 @@ public class AstroFlightHandler {
     public static final double WARP_ACCEL_SPEED = 3.45;
     public static final double WARP_CTRL_OVERDRIVE_SPEED = 4.65;
 
+    public static final double LOCK_ON_RANGE = 64.0;
+    public static final double LOCK_ON_MAX_DIST = 72.0;
+
     public static final double WARP_LANDING_MIN_DROP_BLOCKS = 15.0;
     public static final double WARP_SHOCKWAVE_RADIUS = 7.5;
     public static final float WARP_SHOCKWAVE_DAMAGE = 28.0F;
@@ -100,6 +103,7 @@ public class AstroFlightHandler {
         data.putInt("astrotech_core_overheat", CORE_OVERHEAT_DURATION_TICKS);
         data.putBoolean("astrotech_boost", false);
         data.putInt("astrotech_jet_launch_ticks", 0);
+        data.putInt("astrotech_locked_target", -1);
 
         ServerLevel level = player.serverLevel();
         Vec3 corePos = getExactCoreCenter(player, 1.0F);
@@ -144,6 +148,17 @@ public class AstroFlightHandler {
         Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
         double yOffset = player.isCrouching() ? 0.98 : 1.175;
         return new Vec3(px, py + yOffset, pz).add(forward.scale(0.259));
+    }
+
+    public static Vec3 getExactHeadHaloCenter(Player player, float partialTicks) {
+        double px = Mth.lerp(partialTicks, player.xo, player.getX());
+        double py = Mth.lerp(partialTicks, player.yo, player.getY());
+        double pz = Mth.lerp(partialTicks, player.zo, player.getZ());
+        float headYaw = Mth.rotLerp(partialTicks, player.yHeadRotO, player.yHeadRot);
+        float headYawRad = headYaw * Mth.DEG_TO_RAD;
+        Vec3 forward = new Vec3(-Mth.sin(headYawRad), 0.0, Mth.cos(headYawRad)).normalize();
+        double yOffset = player.isCrouching() ? 1.84 : 2.14;
+        return new Vec3(px, py + yOffset, pz).subtract(forward.scale(0.10));
     }
 
     /**
@@ -234,6 +249,9 @@ public class AstroFlightHandler {
             boolean accelMode = !overheated && player.getPersistentData().getBoolean("astrotech_boost");
             boolean ctrlSprint = player.getPersistentData().getBoolean("astrotech_ctrl");
 
+            if (overheated || !accelMode) {
+                player.getPersistentData().putInt("astrotech_locked_target", -1);
+            }
             if (overheated) {
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
@@ -271,6 +289,7 @@ public class AstroFlightHandler {
                 player.getPersistentData().putBoolean("astrotech_had_boost_airborne", false);
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
+                player.getPersistentData().putInt("astrotech_locked_target", -1);
                 DETAINER_RAM_COOLDOWNS.remove(player.getUUID());
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
@@ -292,6 +311,7 @@ public class AstroFlightHandler {
             data.putInt("astrotech_core_overheat", overheatTicks);
             data.putFloat("astrotech_core_energy", 0.0F);
             data.putBoolean("astrotech_boost", false);
+            data.putInt("astrotech_locked_target", -1);
 
             if (player.tickCount % 2 == 0) {
                 Vec3 corePos = getExactCoreCenter(player, 1.0F);
@@ -304,7 +324,6 @@ public class AstroFlightHandler {
             }
 
             if (overheatTicks == 0) {
-                // 7.5s cooling finished -> reboot core at 25% power
                 data.putFloat("astrotech_core_energy", 25.0F);
                 Vec3 corePos = getExactCoreCenter(player, 1.0F);
                 level.playSound(null, corePos.x, corePos.y, corePos.z,
@@ -334,7 +353,6 @@ public class AstroFlightHandler {
                 return;
             }
         } else {
-            // Self-generating reactor recharges continuously when Alt Acceleration Mode is OFF
             if (energy < CORE_MAX_ENERGY) {
                 float next = Math.min(CORE_MAX_ENERGY, energy + CORE_RECHARGE_PER_TICK);
                 data.putFloat("astrotech_core_energy", next);
@@ -453,6 +471,27 @@ public class AstroFlightHandler {
             moveDir = storedJet.lengthSqr() > 1.0E-4 ? storedJet.normalize() : player.getLookAngle().normalize();
         } else {
             moveDir = wishDir;
+        }
+
+        // Homing lock-on guidance during Alt Warp Acceleration when moving toward the locked target
+        int lockedId = data.getInt("astrotech_locked_target");
+        if (accelMode && lockedId >= 0 && moveDir.lengthSqr() > 1.0E-4) {
+            Entity locked = player.level().getEntity(lockedId);
+            if (locked instanceof LivingEntity living && living.isAlive()
+                    && living.distanceToSqr(player) <= LOCK_ON_MAX_DIST * LOCK_ON_MAX_DIST) {
+                Vec3 targetCenter = living.position().add(0.0, living.getBbHeight() * 0.5, 0.0);
+                Vec3 toTarget = targetCenter.subtract(player.position().add(0.0, 0.9, 0.0));
+                if (toTarget.lengthSqr() > 0.25) {
+                    Vec3 normTarget = toTarget.normalize();
+                    // Guide toward locked target if player isn't deliberately flying backward away from it
+                    if (moveDir.dot(normTarget) > 0.15) {
+                        double blend = (ctrlSprint || autoJetPropel) ? 0.58 : 0.32;
+                        moveDir = moveDir.lerp(normTarget, blend).normalize();
+                    }
+                }
+            } else {
+                data.putInt("astrotech_locked_target", -1);
+            }
         }
 
         if (moveDir.lengthSqr() > 1.0E-4) {

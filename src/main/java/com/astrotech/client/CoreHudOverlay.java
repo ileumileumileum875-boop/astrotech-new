@@ -5,6 +5,7 @@ import com.astrotech.event.AstroFlightHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterGuiOverlaysEvent;
 import net.minecraftforge.client.gui.overlay.IGuiOverlay;
@@ -37,7 +38,6 @@ public class CoreHudOverlay {
             displayedRatio = Mth.lerp(0.28F, displayedRatio, targetRatio);
         }
 
-        // Sleek battery dimensions positioned to the right of the vanilla hotbar
         int bodyW = 78;
         int bodyH = 18;
         int capW = 4;
@@ -46,7 +46,6 @@ public class CoreHudOverlay {
         int x = Math.min(screenWidth - bodyW - capW - 8, (screenWidth / 2) + 100);
         int y = screenHeight - 23;
 
-        // Subtle micro-vibration on frontal core hit or overheat ignition
         if (hitFlash || (overheated && overheatTicks > AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS - 15)) {
             int shake = (mc.player.tickCount % 2 == 0) ? 1 : -1;
             x += shake;
@@ -80,7 +79,6 @@ public class CoreHudOverlay {
         int innerH = bodyH - 6;
 
         if (overheated) {
-            // 7.5s cooling countdown bar
             float coolRatio = Mth.clamp(overheatTicks / (float) AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS, 0.0F, 1.0F);
             int coolW = Math.round(innerMaxW * coolRatio);
 
@@ -94,7 +92,6 @@ public class CoreHudOverlay {
             String label = String.format("OVERHEAT %.1fs", remainSec);
             drawCenteredLabel(guiGraphics, mc, label, x + bodyW / 2, y + 5, 0xFFFFCDD2);
         } else {
-            // Smooth draining energy fill inside the battery
             int fillW = Math.round(innerMaxW * Mth.clamp(displayedRatio, 0.0F, 1.0F));
 
             int mainColor;
@@ -118,7 +115,6 @@ public class CoreHudOverlay {
                 guiGraphics.fill(innerX, innerY, innerX + fillW, innerY + 3, topGlossColor);
             }
 
-            // 5-cell battery grid dividers
             for (int i = 1; i < 5; i++) {
                 int divX = innerX + (innerMaxW * i) / 5;
                 guiGraphics.fill(divX, innerY, divX + 1, innerY + innerH, 0x88090B10);
@@ -127,6 +123,36 @@ public class CoreHudOverlay {
             int pct = Mth.clamp(Math.round(targetRatio * 100.0F), 0, 100);
             String label = "CORE " + pct + "%";
             drawCenteredLabel(guiGraphics, mc, label, x + bodyW / 2, y + 5, 0xFFFFFFFF);
+        }
+
+        // 3) Locked-On Target Plate right above the CORE battery when Alt Lock-On is active
+        LivingEntity lockedTarget = ClientEvents.ForgeBusEvents.getLockedTargetEntity();
+        if (lockedTarget != null && lockedTarget.isAlive() && !overheated) {
+            int lockW = bodyW + capW;
+            int lockH = 16;
+            int lockX = x;
+            int lockY = y - lockH - 4;
+
+            guiGraphics.fill(lockX - 1, lockY - 1, lockX + lockW + 1, lockY + lockH + 1, 0xCC090B10);
+            guiGraphics.fill(lockX, lockY, lockX + lockW, lockY + lockH, 0xFFFF8F00);
+            guiGraphics.fill(lockX + 1, lockY + 1, lockX + lockW - 1, lockY + lockH - 1, 0xEE11131A);
+
+            float maxHp = Math.max(1.0F, lockedTarget.getMaxHealth());
+            float hpRatio = Mth.clamp(lockedTarget.getHealth() / maxHp, 0.0F, 1.0F);
+            int hpBarMaxW = lockW - 4;
+            int hpBarW = Math.round(hpBarMaxW * hpRatio);
+            guiGraphics.fill(lockX + 2, lockY + lockH - 4, lockX + 2 + hpBarMaxW, lockY + lockH - 2, 0xFF2B1212);
+            if (hpBarW > 0) {
+                guiGraphics.fill(lockX + 2, lockY + lockH - 4, lockX + 2 + hpBarW, lockY + lockH - 2, 0xFFFF5252);
+            }
+
+            int distBlocks = Math.round(mc.player.distanceTo(lockedTarget));
+            String rawName = lockedTarget.getName().getString();
+            if (rawName.length() > 7) {
+                rawName = rawName.substring(0, 7);
+            }
+            String lockText = "LOCK " + rawName + " " + distBlocks + "m";
+            drawCenteredLabel(guiGraphics, mc, lockText, lockX + lockW / 2, lockY + 2, 0xFFFFD54F);
         }
     };
 

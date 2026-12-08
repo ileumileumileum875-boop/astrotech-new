@@ -101,6 +101,10 @@ public class AstroLaserEntity extends Projectile {
         if (!super.canHitEntity(target)) {
             return false;
         }
+        // Astro faction immunity: never hit other Astro units
+        if (IAstroUnit.isAstroUnit(target)) {
+            return false;
+        }
         Entity owner = this.getOwner();
         if (owner != null && (target == owner || target.isAlliedTo(owner))) {
             return false;
@@ -114,11 +118,25 @@ public class AstroLaserEntity extends Projectile {
         if (this.level().isClientSide) return;
 
         Entity target = result.getEntity();
+        if (IAstroUnit.isAstroUnit(target)) {
+            this.discard();
+            return;
+        }
+
+        // Clear invulnerability frames so all 3 rapid burst shots deal full damage
+        if (target instanceof LivingEntity livingTarget) {
+            livingTarget.invulnerableTime = 0;
+        }
+
         Entity owner = this.getOwner();
         if (owner instanceof LivingEntity livingOwner) {
             target.hurt(this.damageSources().mobProjectile(this, livingOwner), LASER_DAMAGE);
         } else {
             target.hurt(this.damageSources().magic(), LASER_DAMAGE);
+        }
+
+        if (target instanceof LivingEntity livingTarget) {
+            livingTarget.invulnerableTime = 0;
         }
 
         spawnImpactEffects(result.getLocation());

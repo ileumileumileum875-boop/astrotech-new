@@ -12,6 +12,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobType;
@@ -33,6 +34,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import software.bernie.geckolib.animatable.GeoEntity;
 import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache;
 import software.bernie.geckolib.core.animation.AnimatableManager;
@@ -43,7 +45,7 @@ import software.bernie.geckolib.util.GeckoLibUtil;
 
 import java.util.EnumSet;
 
-public class AstroToiletEntity extends Monster implements GeoEntity {
+public class AstroToiletEntity extends Monster implements GeoEntity, IAstroUnit {
 
     private static final EntityDataAccessor<Boolean> DATA_FIRING_LASER =
             SynchedEntityData.defineId(AstroToiletEntity.class, EntityDataSerializers.BOOLEAN);
@@ -83,6 +85,30 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
     }
 
     @Override
+    public boolean isAlliedTo(Entity other) {
+        if (IAstroUnit.isAstroUnit(other)) {
+            return true;
+        }
+        return super.isAlliedTo(other);
+    }
+
+    @Override
+    public boolean canAttack(LivingEntity target) {
+        if (IAstroUnit.isAstroUnit(target)) {
+            return false;
+        }
+        return super.canAttack(target);
+    }
+
+    @Override
+    public void setTarget(@Nullable LivingEntity target) {
+        if (target != null && IAstroUnit.isAstroUnit(target)) {
+            return;
+        }
+        super.setTarget(target);
+    }
+
+    @Override
     protected PathNavigation createNavigation(Level level) {
         FlyingPathNavigation nav = new FlyingPathNavigation(this, level);
         nav.setCanOpenDoors(false);
@@ -99,7 +125,15 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
         this.goalSelector.addGoal(3, new LookAtPlayerGoal(this, Player.class, 18.0F));
         this.goalSelector.addGoal(4, new RandomLookAroundGoal(this));
 
-        this.targetSelector.addGoal(1, new HurtByTargetGoal(this));
+        this.targetSelector.addGoal(1, new HurtByTargetGoal(this) {
+            @Override
+            public boolean canUse() {
+                if (IAstroUnit.isAstroUnit(this.mob.getLastHurtByMob())) {
+                    return false;
+                }
+                return super.canUse();
+            }
+        });
         this.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(this, Player.class, true));
         this.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(this, IronGolem.class, true));
     }
@@ -128,18 +162,15 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
         super.aiStep();
 
         if (!this.level().isClientSide) {
-            // Subtle anti-gravity turbine hum
             if (this.tickCount % 18 == 0) {
                 this.level().playSound(null, this.getX(), this.getY() + 0.5, this.getZ(),
                         SoundEvents.BEACON_AMBIENT, SoundSource.HOSTILE, 0.42F, 1.35F);
             }
-            // Gentle damping when idle so it hovers cleanly without sinking
             if (this.getTarget() == null && this.getDeltaMovement().lengthSqr() < 0.02) {
                 double hoverBob = Math.sin(this.tickCount * 0.12) * 0.018;
                 this.setDeltaMovement(this.getDeltaMovement().x * 0.85, hoverBob, this.getDeltaMovement().z * 0.85);
             }
         } else {
-            // Client-side anti-gravity orange plasma particles beneath the hover ring
             if (this.tickCount % 2 == 0) {
                 double angle = this.random.nextDouble() * Math.PI * 2.0;
                 double rad = 0.35 + this.random.nextDouble() * 0.45;
@@ -164,7 +195,6 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
         Vec3 muzzlePos = new Vec3(this.getX(), this.getY() + 0.92, this.getZ()).add(forward.scale(0.78));
 
         Vec3 targetCenter = target.position().add(0.0, target.getBbHeight() * 0.52, 0.0);
-        // Lead target slightly based on target velocity
         Vec3 predicted = targetCenter.add(target.getDeltaMovement().scale(3.0));
         Vec3 dir = predicted.subtract(muzzlePos);
         if (dir.lengthSqr() < 1.0E-4) {
@@ -210,9 +240,6 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
         return this.geoCache;
     }
 
-    /**
-     * Custom AI Goal: Anti-Gravity Combat Strafe + 3-Shot Astro Laser Burst
-     */
     private static class AstroHoverAndLaserGoal extends Goal {
         private final AstroToiletEntity astro;
         private int attackCooldown = 20;
@@ -229,7 +256,7 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
         @Override
         public boolean canUse() {
             LivingEntity target = this.astro.getTarget();
-            return target != null && target.isAlive();
+            return target != null && target.isAlive() && !IAstroUnit.isAstroUnit(target);
         }
 
         @Override
@@ -241,7 +268,7 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
         @Override
         public void tick() {
             LivingEntity target = this.astro.getTarget();
-            if (target == null || !target.isAlive()) {
+            if (target == null || !target.isAlive() || IAstroUnit.isAstroUnit(target)) {
                 this.astro.setFiringLaser(false);
                 return;
             }
@@ -259,11 +286,9 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
                 this.strafeDir = this.astro.getRandom().nextBoolean() ? 1 : -1;
             }
 
-            // Desired hover altitude: ~2.6 blocks above target's eye/body level
             double desiredY = target.getY() + 2.4;
             double dy = Mth.clamp((desiredY - this.astro.getY()) * 0.14, -0.32, 0.36);
 
-            // Maintain optimal laser combat range (11..19 blocks) while strafing
             double forwardFactor = 0.0;
             if (dist > 19.0) {
                 forwardFactor = 0.44;
@@ -278,7 +303,6 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
             Vec3 blendedVel = this.astro.getDeltaMovement().lerp(desiredVel, 0.25);
             this.astro.setDeltaMovement(blendedVel);
 
-            // Face target smoothly
             float targetYaw = (float) (Mth.atan2(horizNorm.z, horizNorm.x) * Mth.RAD_TO_DEG) - 90.0F;
             this.astro.setYRot(targetYaw);
             this.astro.yBodyRot = targetYaw;
@@ -301,7 +325,6 @@ public class AstroToiletEntity extends Monster implements GeoEntity {
                     this.attackCooldown--;
                     this.astro.setFiringLaser(this.attackCooldown <= 8 && canSee && dist <= 40.0);
                     if (this.attackCooldown == 8 && canSee && dist <= 40.0) {
-                        // Laser charge-up audio cue
                         this.astro.level().playSound(null, this.astro.getX(), this.astro.getY() + 0.9, this.astro.getZ(),
                                 SoundEvents.BEACON_ACTIVATE, SoundSource.HOSTILE, 0.75F, 1.90F);
                     }

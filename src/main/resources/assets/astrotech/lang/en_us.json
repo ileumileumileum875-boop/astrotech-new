@@ -1,7 +1,9 @@
 {
   "item.astrotech.astro_chestplate": "Astro Anti-Gravity Core Harness",
   "item.astrotech.astro_toilet_spawn_egg": "Astro Toilet Spawn Egg",
+  "item.astrotech.astro_destructor_spawn_egg": "Astro Destructor Spawn Egg",
   "entity.astrotech.astro_toilet": "Astro Toilet",
+  "entity.astrotech.astro_destructor": "Astro Destructor",
   "entity.astrotech.astro_laser": "Astro Laser",
   "itemGroup.astrotech": "Astro Tech"
 }

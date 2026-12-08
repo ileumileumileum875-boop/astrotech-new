@@ -36,6 +36,7 @@ public class ClientEvents {
         @SubscribeEvent
         public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(ModEntities.ASTRO_TOILET.get(), AstroToiletRenderer::new);
+            event.registerEntityRenderer(ModEntities.ASTRO_DESTRUCTOR.get(), AstroDestructorRenderer::new);
             event.registerEntityRenderer(ModEntities.ASTRO_LASER.get(), AstroLaserRenderer::new);
         }
 

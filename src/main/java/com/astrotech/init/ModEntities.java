@@ -1,6 +1,7 @@
 package com.astrotech.init;
 
 import com.astrotech.AstroTechMod;
+import com.astrotech.entity.AstroDestructorEntity;
 import com.astrotech.entity.AstroLaserEntity;
 import com.astrotech.entity.AstroToiletEntity;
 import net.minecraft.world.entity.EntityType;
@@ -25,6 +26,14 @@ public class ModEntities {
                     .updateInterval(2)
                     .build("astro_toilet"));
 
+    public static final RegistryObject<EntityType<AstroDestructorEntity>> ASTRO_DESTRUCTOR =
+            ENTITIES.register("astro_destructor", () -> EntityType.Builder.<AstroDestructorEntity>of(
+                            AstroDestructorEntity::new, MobCategory.MONSTER)
+                    .sized(1.65F, 2.35F)
+                    .clientTrackingRange(12)
+                    .updateInterval(2)
+                    .build("astro_destructor"));
+
     public static final RegistryObject<EntityType<AstroLaserEntity>> ASTRO_LASER =
             ENTITIES.register("astro_laser", () -> EntityType.Builder.<AstroLaserEntity>of(
                             AstroLaserEntity::new, MobCategory.MISC)
@@ -36,5 +45,6 @@ public class ModEntities {
     @SubscribeEvent
     public static void onRegisterAttributes(EntityAttributeCreationEvent event) {
         event.put(ASTRO_TOILET.get(), AstroToiletEntity.createAttributes().build());
+        event.put(ASTRO_DESTRUCTOR.get(), AstroDestructorEntity.createAttributes().build());
     }
 }

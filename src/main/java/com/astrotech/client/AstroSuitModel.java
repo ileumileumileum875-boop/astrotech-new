@@ -21,7 +21,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
 
     private static class Arm3BendState {
         float j1X, j1Y, j1Z;
-        float j2X, j2Y;
+        float j2X, j2Y, j2Z;
         float j3X, j3Y;
         float lvlX, lvlZ;
         float wristYaw, wristRoll;
@@ -82,7 +82,6 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
 
             headPitchRad = Mth.clamp(player.getXRot(), -75.0F, 75.0F) * Mth.DEG_TO_RAD;
 
-            // Negate head-to-body yaw difference so looking LEFT turns arms LEFT and looking RIGHT turns arms RIGHT!
             float headBodyDiff = Mth.wrapDegrees(player.yHeadRot - player.yBodyRot);
             float yawTurnRate = Mth.wrapDegrees(player.yHeadRot - player.yHeadRotO);
             float combinedYawDeg = Mth.clamp(headBodyDiff + yawTurnRate * 1.4F, -80.0F, 80.0F);
@@ -144,29 +143,34 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         st.lastNano = nowNano;
         float blend = 1.0F - (float) Math.exp(-11.0F * dt);
 
-        // Base 3-bend silhouette angles (matching image_2b59bc.jpg):
-        // Bend 1 (+26 deg back), Bend 2 (-62 deg forward), Bend 3 (+22 deg down-forward), Level (+14 deg -> 0 deg horizontal)
+        // 3-Bend Silhouette + Outward Curve from Backpack:
+        // Joint 1 flares outward (-sign * 25 deg Z) & backward (+26 deg X),
+        // Joint 2 curves smoothly upward (+sign * 13 deg Z) & forward (-62 deg X),
+        // Joint 3 angles slightly down-forward (+22 deg X),
+        // WristLevel restores exact horizontal & vertical orientation (+14 deg X, +sign * 12 deg Z).
         float baseJ1X = 26.0F * Mth.DEG_TO_RAD;
-        float baseJ1Z = -sign * 10.0F * Mth.DEG_TO_RAD;
+        float baseJ1Z = -sign * 25.0F * Mth.DEG_TO_RAD;
         float baseJ2X = -62.0F * Mth.DEG_TO_RAD;
+        float baseJ2Z = sign * 13.0F * Mth.DEG_TO_RAD;
         float baseJ3X = 22.0F * Mth.DEG_TO_RAD;
         float baseLvlX = 14.0F * Mth.DEG_TO_RAD;
-        float baseLvlZ = sign * 10.0F * Mth.DEG_TO_RAD; // Keeps grippers completely upright and untwisted
+        float baseLvlZ = sign * 12.0F * Mth.DEG_TO_RAD;
 
         float targetJ1X, targetJ1Y, targetJ1Z;
-        float targetJ2X, targetJ2Y;
+        float targetJ2X, targetJ2Y, targetJ2Z;
         float targetJ3X, targetJ3Y;
         float targetLvlX, targetLvlZ;
         float targetWristYaw;
         float spinAngularVel;
 
         if (!clawAim) {
-            // R OFF: Exact 3-bend tall posture above shoulders/head, ZERO rotation
+            // R OFF: Curved outward from backpack with wide spacing between arms, ZERO rotation
             targetJ1X = baseJ1X;
             targetJ1Y = 0.0F;
             targetJ1Z = baseJ1Z;
             targetJ2X = baseJ2X;
             targetJ2Y = 0.0F;
+            targetJ2Z = baseJ2Z;
             targetJ3X = baseJ3X;
             targetJ3Y = 0.0F;
             targetLvlX = baseLvlX;
@@ -175,18 +179,20 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Strictly LOCKED in front of the body at half-arm height (Y ~ 18.2),
-            // with both "ㄷ" grippers turned +/-90 deg inward toward the center to form a fixed SQUARE ("□")!
+            // Lowered to half-arm height (Y ~ 18.2), locked in front of the body,
+            // and both "ㄷ" grippers turned INWARD toward each other (-sign * 90 deg Y)
+            // so their jaws face each other ("⊏" + "⊐") to form a closed SQUARE ("□")!
             targetJ1X = -79.0F * Mth.DEG_TO_RAD;
             targetJ1Y = 0.0F;
-            targetJ1Z = -sign * 15.0F * Mth.DEG_TO_RAD;
+            targetJ1Z = -sign * 10.0F * Mth.DEG_TO_RAD;
             targetJ2X = -20.0F * Mth.DEG_TO_RAD;
             targetJ2Y = 0.0F;
+            targetJ2Z = sign * 4.0F * Mth.DEG_TO_RAD;
             targetJ3X = 20.0F * Mth.DEG_TO_RAD;
             targetJ3Y = 0.0F;
-            targetLvlX = 79.0F * Mth.DEG_TO_RAD; // Cancels (-79 - 20 + 20) = -79 -> 0 deg horizontal!
-            targetLvlZ = sign * 15.0F * Mth.DEG_TO_RAD; // Cancels J1Z -> 0 deg upright!
-            targetWristYaw = sign * ((float) (Math.PI * 0.5)); // +/-90 deg inward -> Fixed Square ("□")!
+            targetLvlX = 79.0F * Mth.DEG_TO_RAD;
+            targetLvlZ = sign * 6.0F * Mth.DEG_TO_RAD;
+            targetWristYaw = -sign * ((float) (Math.PI * 0.5)); // Inward +/-90 deg -> Facing jaws form a closed Square!
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
             // R ON + Firing twin continuous laser beams: tracks left/right & up/down gaze
@@ -196,6 +202,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetJ1Z = baseJ1Z;
             targetJ2X = baseJ2X - headPitchRad * 0.35F;
             targetJ2Y = yawTrackRad * 0.24F;
+            targetJ2Z = baseJ2Z;
             targetJ3X = baseJ3X - headPitchRad * 0.35F;
             targetJ3Y = yawTrackRad * 0.18F;
             targetLvlX = baseLvlX;
@@ -210,6 +217,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetJ1Z = baseJ1Z;
             targetJ2X = baseJ2X - headPitchRad * 0.35F;
             targetJ2Y = yawTrackRad * 0.24F;
+            targetJ2Z = baseJ2Z;
             targetJ3X = baseJ3X - headPitchRad * 0.35F;
             targetJ3Y = yawTrackRad * 0.18F;
             targetLvlX = baseLvlX;
@@ -218,13 +226,14 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             spinAngularVel = (3.5F + 24.0F * chargeRatio) * -sign;
         } else {
             // R ON (Active Aim Switch):
-            // Tracks player's gaze LEFT, RIGHT, UP, and DOWN and rotates continuously!
+            // Curved outward above shoulders, tracks left/right & up/down gaze, rotates continuously
             float subtleBreath = (float) Math.sin(elapsedSec * 2.2 + sign) * 0.022F;
             targetJ1X = baseJ1X - headPitchRad * 0.30F + subtleBreath;
             targetJ1Y = yawTrackRad * 0.60F;
             targetJ1Z = baseJ1Z;
             targetJ2X = baseJ2X - headPitchRad * 0.35F - subtleBreath * 0.5F;
             targetJ2Y = yawTrackRad * 0.22F;
+            targetJ2Z = baseJ2Z;
             targetJ3X = baseJ3X - headPitchRad * 0.35F;
             targetJ3Y = yawTrackRad * 0.18F;
             targetLvlX = baseLvlX;
@@ -239,6 +248,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             st.j1Z = targetJ1Z;
             st.j2X = targetJ2X;
             st.j2Y = targetJ2Y;
+            st.j2Z = targetJ2Z;
             st.j3X = targetJ3X;
             st.j3Y = targetJ3Y;
             st.lvlX = targetLvlX;
@@ -251,6 +261,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             st.j1Z = Mth.lerp(blend, st.j1Z, targetJ1Z);
             st.j2X = Mth.lerp(blend, st.j2X, targetJ2X);
             st.j2Y = Mth.lerp(blend, st.j2Y, targetJ2Y);
+            st.j2Z = Mth.lerp(blend, st.j2Z, targetJ2Z);
             st.j3X = Mth.lerp(blend, st.j3X, targetJ3X);
             st.j3Y = Mth.lerp(blend, st.j3Y, targetJ3Y);
             st.lvlX = Mth.lerp(blend, st.lvlX, targetLvlX);
@@ -271,6 +282,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
 
         joint2.setRotX(st.j2X);
         joint2.setRotY(st.j2Y);
+        joint2.setRotZ(st.j2Z);
 
         joint3.setRotX(st.j3X);
         joint3.setRotY(st.j3Y);

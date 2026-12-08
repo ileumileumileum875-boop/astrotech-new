@@ -160,6 +160,39 @@ public class CoreHudOverlay {
             String label = "CORE " + pct + "%";
             drawCenteredLabel(guiGraphics, mc, label, coreX + bodyW / 2, coreY + 5, 0xFFFFFFFF);
         }
+
+        // =========================================================================
+        // C) CENTER-SCREEN LASER CHARGING INDICATOR: "- 차징중 -"
+        // =========================================================================
+        boolean clawAim = mc.player.getPersistentData().getBoolean("astrotech_claw_aim");
+        boolean clawCharging = clawAim && mc.player.getPersistentData().getBoolean("astrotech_claw_charging");
+        if (clawCharging) {
+            int chargeTicks = mc.player.getPersistentData().getInt("astrotech_claw_charge_ticks");
+            float chargeRatio = Mth.clamp(
+                    (chargeTicks + partialTick) / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS,
+                    0.0F, 1.0F
+            );
+
+            int cx = screenWidth / 2;
+            int cy = (screenHeight / 2) + 14;
+
+            // Blinking fiery orange/gold "- 차징중 -" text right below crosshair
+            int textColor = (mc.player.tickCount % 4 < 2) ? 0xFFFFB300 : 0xFFFFF59D;
+            drawCenteredLabel(guiGraphics, mc, "- 차징중 -", cx, cy, textColor);
+
+            // Sleek progress bar underneath "- 차징중 -"
+            int barW = 64;
+            int barH = 4;
+            int bx = cx - barW / 2;
+            int by = cy + 11;
+            guiGraphics.fill(bx - 1, by - 1, bx + barW + 1, by + barH + 1, 0xCC090B10);
+            guiGraphics.fill(bx, by, bx + barW, by + barH, 0xAA1E2430);
+            int filled = Math.round(barW * chargeRatio);
+            if (filled > 0) {
+                guiGraphics.fill(bx, by, bx + filled, by + barH, 0xFFFF6D00);
+                guiGraphics.fill(bx, by, bx + filled, by + 1, 0xFFFFE082);
+            }
+        }
     };
 
     private static void drawCenteredLabel(GuiGraphics guiGraphics, Minecraft mc, String text, int centerX, int y, int color) {

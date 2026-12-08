@@ -174,8 +174,8 @@ public class DetainerArmAndLaserRenderer {
         // 3rd-person view (F5 & other players):
         // High gripper positions above the head/shoulders mounted on the enlarged backpack
         Vec3 highBase = new Vec3(px, py + (player.isCrouching() ? 1.96 : 2.22), pz);
-        Vec3 rightClawCenter = highBase.add(look.scale(0.64)).add(lookRight.scale(0.42));
-        Vec3 leftClawCenter  = highBase.add(look.scale(0.64)).subtract(lookRight.scale(0.42));
+        Vec3 rightClawCenter = highBase.add(look.scale(0.64)).add(lookRight.scale(0.56));
+        Vec3 leftClawCenter  = highBase.add(look.scale(0.64)).subtract(lookRight.scale(0.56));
 
         // 1) Left-Click 2.0s Charging: Growing Spherical Laser Orb between the two mechanical claws
         if (charging && chargeTicks > 0) {

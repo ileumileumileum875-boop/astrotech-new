@@ -156,16 +156,17 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         float targetSideProng;
 
         if (!clawAim) {
-            // R OFF: Folded neatly above/behind shoulders, NO rotation
-            targetMountX = -0.35F;
-            targetMountY = sign * 0.42F;
-            targetMountZ = sign * 0.14F;
-            targetBoomX = -0.38F;
-            targetBoomY = sign * 0.12F;
-            targetElbowX = 0.62F;
-            targetElbowY = -sign * 0.15F;
-            targetForearmX = -0.24F;
-            targetGimbalX = 0.0F;
+            // R OFF: Anchored on the backpack between the player's back and anti-gravity wheel,
+            // folded up behind the back/shoulders with ZERO rotation
+            targetMountX = 0.14F;
+            targetMountY = sign * 0.28F;
+            targetMountZ = sign * 0.12F;
+            targetBoomX = 0.22F;
+            targetBoomY = sign * 0.10F;
+            targetElbowX = -0.68F;
+            targetElbowY = -sign * 0.14F;
+            targetForearmX = -0.34F;
+            targetGimbalX = 0.18F;
             targetGimbalY = 0.0F;
             targetGimbalZ = 0.0F;
             spinAngularVel = 0.0F;
@@ -174,73 +175,73 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetSideProng = -sign * 0.38F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Turn both C-shaped ("ㄷ") claws 90 degrees sideways toward each other in front of the player
-            // (Right claw +90 deg Y -> "⊐", Left claw -90 deg Y -> "⊏") so their top & bottom prongs
-            // meet to form a clean SQUARE ("□") frame!
-            targetMountX = -headPitchRad * 0.55F - 0.24F;
-            targetMountY = -sign * 0.34F;
-            targetMountZ = -sign * 0.08F;
-            targetBoomX = -0.10F;
-            targetBoomY = -sign * 0.12F;
+            // Arms reach forward from the backpack while keeping wide spacing (~13 geo units apart)
+            // and turn both C-shaped ("ㄷ") claws 90 deg sideways ("⊏" + "⊐") so they form a clean SQUARE ("□")!
+            targetMountX = -headPitchRad * 0.42F - 0.18F;
+            targetMountY = -sign * 0.06F; // Keep wide lateral spacing so the two claws don't overlap!
+            targetMountZ = -sign * 0.04F;
+            targetBoomX = -0.14F;
+            targetBoomY = -sign * 0.04F;
             targetElbowX = 0.34F;
-            targetElbowY = sign * 0.18F;
-            targetForearmX = -0.10F;
+            targetElbowY = sign * 0.06F;
+            targetForearmX = 0.12F; // Bring height down slightly to chest/eye guard level
             targetGimbalX = 0.0F;
-            targetGimbalY = -sign * ((float) (Math.PI * 0.5)); // +/-90 deg sideways turn: "⊏" + "⊐" = Square!
+            targetGimbalY = -sign * ((float) (Math.PI * 0.5)); // +/-90 deg sideways turn -> Square ("□") frame!
             targetGimbalZ = 0.0F;
             spinAngularVel = 0.0F;
-            targetJawOpen = 0.0F;   // Keep 90-degree right angles on the "ㄷ" bracket
+            targetJawOpen = 0.0F;
             targetJawTip = 0.0F;
             targetSideProng = -sign * 0.55F;
         } else if (clawFiring) {
             // R ON + Firing continuous laser beam until Left-Click release
             float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.022F;
-            targetMountX = -headPitchRad * 0.65F + jitter;
-            targetMountY = -sign * 0.14F;
+            targetMountX = -headPitchRad * 0.58F - 0.12F + jitter;
+            targetMountY = -sign * 0.08F;
             targetMountZ = 0.0F;
             targetBoomX = -0.12F;
             targetBoomY = 0.0F;
             targetElbowX = 0.24F;
             targetElbowY = 0.0F;
-            targetForearmX = -0.12F;
-            targetGimbalX = -headPitchRad * 0.35F;
-            targetGimbalY = sign * 0.10F;
+            targetForearmX = 0.06F;
+            targetGimbalX = -headPitchRad * 0.42F;
+            targetGimbalY = sign * 0.08F;
             targetGimbalZ = 0.0F;
             spinAngularVel = 13.5F * -sign;
             targetJawOpen = 0.26F;
             targetJawTip = -0.16F;
             targetSideProng = -sign * 0.45F;
         } else if (clawCharging) {
-            // R ON + Left-Click 2.0s Charging: spin wrists rapidly as the energy sphere grows
+            // R ON + Left-Click 2.0s Charging: rise from backpack, track look direction, spin wrists rapidly
             float chargeRatio = Mth.clamp(chargeTicks / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
-            targetMountX = -headPitchRad * 0.65F;
-            targetMountY = -sign * 0.16F;
+            targetMountX = -headPitchRad * 0.58F - 0.12F;
+            targetMountY = -sign * 0.10F;
             targetMountZ = 0.0F;
             targetBoomX = -0.14F;
             targetBoomY = 0.0F;
             targetElbowX = 0.26F;
             targetElbowY = 0.0F;
-            targetForearmX = -0.12F;
-            targetGimbalX = -headPitchRad * 0.35F;
-            targetGimbalY = sign * 0.12F;
+            targetForearmX = 0.06F;
+            targetGimbalX = -headPitchRad * 0.42F;
+            targetGimbalY = sign * 0.10F;
             targetGimbalZ = 0.0F;
             spinAngularVel = (3.5F + 24.0F * chargeRatio) * -sign;
             targetJawOpen = 0.14F + 0.20F * chargeRatio;
             targetJawTip = -0.10F - 0.12F * chargeRatio;
             targetSideProng = -sign * 0.42F;
         } else {
-            // R ON (Active Aim Switch): deployed above shoulders, tracking player's look direction, rotating slowly
-            float subtleBreath = (float) Math.sin(elapsedSec * 2.2 + sign) * 0.04F;
-            targetMountX = -headPitchRad * 0.62F + subtleBreath;
-            targetMountY = -sign * 0.08F;
-            targetMountZ = sign * 0.04F;
-            targetBoomX = -0.16F - subtleBreath * 0.5F;
+            // R ON (Active Aim Switch):
+            // Rises up from the backpack behind/above the shoulders, follows look pitch, and rotates slowly
+            float subtleBreath = (float) Math.sin(elapsedSec * 2.2 + sign) * 0.035F;
+            targetMountX = -headPitchRad * 0.56F - 0.10F + subtleBreath;
+            targetMountY = -sign * 0.04F;
+            targetMountZ = sign * 0.03F;
+            targetBoomX = -0.14F - subtleBreath * 0.5F;
             targetBoomY = 0.0F;
-            targetElbowX = 0.30F + subtleBreath * 0.5F;
+            targetElbowX = 0.26F + subtleBreath * 0.5F;
             targetElbowY = 0.0F;
-            targetForearmX = -0.14F;
-            targetGimbalX = -headPitchRad * 0.38F;
-            targetGimbalY = sign * 0.06F;
+            targetForearmX = 0.04F;
+            targetGimbalX = -headPitchRad * 0.44F;
+            targetGimbalY = sign * 0.05F;
             targetGimbalZ = 0.0F;
             spinAngularVel = 1.15F * -sign;
             targetJawOpen = 0.08F;

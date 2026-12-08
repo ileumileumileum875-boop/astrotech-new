@@ -175,10 +175,10 @@ public class DetainerArmAndLaserRenderer {
         Vec3 leftTopDome, leftBotDome;
 
         if (!aimMode) {
-            // R OFF: Claws stowed above shoulders, stationary
-            Vec3 shoulderTop = new Vec3(px, py + (player.isCrouching() ? 1.48 : 1.72), pz);
-            rightClawCenter = shoulderTop.subtract(bodyForward.scale(0.15)).add(bodyRight.scale(0.54));
-            leftClawCenter  = shoulderTop.subtract(bodyForward.scale(0.15)).subtract(bodyRight.scale(0.54));
+            // R OFF: Claws stowed up behind the backpack/shoulders, stationary
+            Vec3 backHigh = new Vec3(px, py + (player.isCrouching() ? 1.58 : 1.82), pz);
+            rightClawCenter = backHigh.subtract(bodyForward.scale(0.32)).add(bodyRight.scale(0.46));
+            leftClawCenter  = backHigh.subtract(bodyForward.scale(0.32)).subtract(bodyRight.scale(0.46));
 
             rightTopDome = rightClawCenter.add(0.0, 0.25, 0.0);
             rightBotDome = rightClawCenter.subtract(0.0, 0.25, 0.0);
@@ -186,27 +186,27 @@ public class DetainerArmAndLaserRenderer {
             leftBotDome  = leftClawCenter.subtract(0.0, 0.25, 0.0);
         } else if (absorbing) {
             // R ON + Right-Click Hold:
-            // Two C-shaped ("ㄷ") claws turned 90 degrees sideways toward each other in front ("⊏" + "⊐" = Square "□")
-            Vec3 base = new Vec3(px, py + (player.isCrouching() ? 1.26 : 1.50), pz);
-            double fwdDist = 0.96;
-            double sideSpread = 0.34;
-            double jawHalfGap = 0.27;
+            // Two C-shaped ("ㄷ") claws spaced apart and turned 90 deg sideways ("⊏" + "⊐") to form an open Square ("□")!
+            Vec3 base = new Vec3(px, py + (player.isCrouching() ? 1.32 : 1.56), pz);
+            double fwdDist = 0.92;
+            double sideSpread = 0.42;
+            double jawHalfGap = 0.28;
 
             rightClawCenter = base.add(look.scale(fwdDist)).add(lookRight.scale(sideSpread));
             leftClawCenter  = base.add(look.scale(fwdDist)).subtract(lookRight.scale(sideSpread));
 
-            // Top & bottom jaw emitter tips meet near center to form the square frame
-            double tipX = sideSpread * 0.22;
-            rightTopDome = base.add(look.scale(fwdDist)).add(lookRight.scale(tipX)).add(lookUp.scale(jawHalfGap));
-            rightBotDome = base.add(look.scale(fwdDist)).add(lookRight.scale(tipX)).subtract(lookUp.scale(jawHalfGap));
-            leftTopDome  = base.add(look.scale(fwdDist)).subtract(lookRight.scale(tipX)).add(lookUp.scale(jawHalfGap));
-            leftBotDome  = base.add(look.scale(fwdDist)).subtract(lookRight.scale(tipX)).subtract(lookUp.scale(jawHalfGap));
+            // Inner vertical laser lines along the left & right edges of the square trap
+            double innerEdgeX = 0.14;
+            rightTopDome = base.add(look.scale(fwdDist)).add(lookRight.scale(innerEdgeX)).add(lookUp.scale(jawHalfGap));
+            rightBotDome = base.add(look.scale(fwdDist)).add(lookRight.scale(innerEdgeX)).subtract(lookUp.scale(jawHalfGap));
+            leftTopDome  = base.add(look.scale(fwdDist)).subtract(lookRight.scale(innerEdgeX)).add(lookUp.scale(jawHalfGap));
+            leftBotDome  = base.add(look.scale(fwdDist)).subtract(lookRight.scale(innerEdgeX)).subtract(lookUp.scale(jawHalfGap));
         } else {
             // R ON (Aim Switch Active / 2.0s Charging / Continuous Firing):
-            // Positioned above/flanking shoulders, following look direction
-            Vec3 base = new Vec3(px, py + (player.isCrouching() ? 1.40 : 1.65), pz);
-            double fwdDist = 0.98;
-            double sideSpread = 0.56;
+            // Rising high from the backpack over the shoulders and tracking look direction
+            Vec3 base = new Vec3(px, py + (player.isCrouching() ? 1.52 : 1.78), pz);
+            double fwdDist = 0.88;
+            double sideSpread = 0.50;
 
             float chargeRatio = charging
                     ? Mth.clamp((chargeTicks + partialTicks) / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F)

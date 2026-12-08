@@ -66,7 +66,7 @@ public class AstroSuitRenderer extends GeoArmorRenderer<AstroSuitItem> {
             bone.setRotZ((float) ((elapsedSec * speed) % twoPi));
             super.renderRecursively(poseStack, animatable, bone, renderType, bufferSource, buffer, isReRender,
                     partialTick, 15728880, packedOverlay, red, green, blue, alpha);
-        } else if (name.contains("detainer_joint3")) {
+        } else if (name.contains("detainer_wrist_roll")) {
             // Fullbright glow on the Detainer claw copper-orange emitter domes
             super.renderRecursively(poseStack, animatable, bone, renderType, bufferSource, buffer, isReRender,
                     partialTick, 15728880, packedOverlay, red, green, blue, alpha);

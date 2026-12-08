@@ -206,10 +206,14 @@ public class DetainerArmAndLaserRenderer {
             renderGlowingEnergySphere(consumer, matrix, leftClawCenter, 0.20F * beamPulse, 1.0F, 0.85F, 0.25F, 0.95F);
         }
 
-        // 3) Right-Click Energy Absorption core inside the lowered square ("□") double-claw frame
+        // 3) Right-Click Energy Absorption core locked inside the square ("□") double-claw frame
         if (absorbing) {
+            float bodyYaw = Mth.rotLerp(partialTicks, player.yBodyRotO, player.yBodyRot);
+            float bodyYawRad = bodyYaw * Mth.DEG_TO_RAD;
+            Vec3 bodyForward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
+
             Vec3 lowBase = new Vec3(px, py + (player.isCrouching() ? 0.94 : 1.14), pz);
-            Vec3 trapCenter = lowBase.add(look.scale(0.62));
+            Vec3 trapCenter = lowBase.add(bodyForward.scale(0.75));
             float corePulse = 0.92F + 0.14F * (float) Math.sin(elapsedSec * 28.0);
             renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.24F * corePulse, 0.15F, 0.62F, 1.0F, 0.55F);
             renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.13F * corePulse, 0.72F, 0.92F, 1.0F, 0.90F);

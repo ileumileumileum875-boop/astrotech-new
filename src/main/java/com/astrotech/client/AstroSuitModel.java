@@ -19,17 +19,18 @@ import java.util.UUID;
 
 public class AstroSuitModel extends GeoModel<AstroSuitItem> {
 
-    private static class Arm3JointState {
+    private static class Arm3BendState {
         float j1X, j1Y, j1Z;
         float j2X, j2Y;
-        float wristLevelX;
-        float j3X, j3Y, j3Roll;
+        float j3X, j3Y;
+        float lvlX, lvlZ;
+        float wristYaw, wristRoll;
         long lastNano = 0L;
         boolean initialized = false;
     }
 
-    private static final Map<UUID, Arm3JointState> RIGHT_ARM_STATES = new HashMap<>();
-    private static final Map<UUID, Arm3JointState> LEFT_ARM_STATES = new HashMap<>();
+    private static final Map<UUID, Arm3BendState> RIGHT_ARM_STATES = new HashMap<>();
+    private static final Map<UUID, Arm3BendState> LEFT_ARM_STATES = new HashMap<>();
 
     @Override
     public ResourceLocation getModelResource(AstroSuitItem animatable) {
@@ -64,7 +65,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         boolean clawFiring = false;
         boolean clawAbsorbing = false;
         float headPitchRad = 0.0F;
-        float relHeadYawRad = 0.0F;
+        float yawTrackRad = 0.0F;
         UUID playerUuid = new UUID(0L, 0L);
 
         if (entity instanceof Player player) {
@@ -81,12 +82,11 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
 
             headPitchRad = Mth.clamp(player.getXRot(), -75.0F, 75.0F) * Mth.DEG_TO_RAD;
 
-            // Compute horizontal head-to-body yaw difference + mouse turn angular velocity lead
-            // so turning left or right immediately rotates the mechanical arms left or right!
+            // Negate head-to-body yaw difference so looking LEFT turns arms LEFT and looking RIGHT turns arms RIGHT!
             float headBodyDiff = Mth.wrapDegrees(player.yHeadRot - player.yBodyRot);
             float yawTurnRate = Mth.wrapDegrees(player.yHeadRot - player.yHeadRotO);
             float combinedYawDeg = Mth.clamp(headBodyDiff + yawTurnRate * 1.4F, -80.0F, 80.0F);
-            relHeadYawRad = combinedYawDeg * Mth.DEG_TO_RAD;
+            yawTrackRad = -combinedYawDeg * Mth.DEG_TO_RAD;
         }
 
         long nowNano = System.nanoTime();
@@ -118,98 +118,118 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             backLines.setRotZ((float) ((elapsedSec * speed) % twoPi));
         }
 
-        Arm3JointState rightState = RIGHT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3JointState());
-        Arm3JointState leftState = LEFT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3JointState());
+        Arm3BendState rightState = RIGHT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3BendState());
+        Arm3BendState leftState = LEFT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3BendState());
 
-        animate3JointDetainerArm("right", -1, rightState, nowNano, elapsedSec, twoPi,
-                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, headPitchRad, relHeadYawRad);
-        animate3JointDetainerArm("left", 1, leftState, nowNano, elapsedSec, twoPi,
-                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, headPitchRad, relHeadYawRad);
+        animateClean3BendArm("right", -1, rightState, nowNano, elapsedSec, twoPi,
+                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, headPitchRad, yawTrackRad);
+        animateClean3BendArm("left", 1, leftState, nowNano, elapsedSec, twoPi,
+                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, headPitchRad, yawTrackRad);
     }
 
-    private void animate3JointDetainerArm(String side, int sign, Arm3JointState st,
-                                          long nowNano, double elapsedSec, float twoPi,
-                                          boolean clawAim, boolean clawCharging, int chargeTicks,
-                                          boolean clawFiring, boolean clawAbsorbing,
-                                          float headPitchRad, float relHeadYawRad) {
+    private void animateClean3BendArm(String side, int sign, Arm3BendState st,
+                                      long nowNano, double elapsedSec, float twoPi,
+                                      boolean clawAim, boolean clawCharging, int chargeTicks,
+                                      boolean clawFiring, boolean clawAbsorbing,
+                                      float headPitchRad, float yawTrackRad) {
         CoreGeoBone joint1 = this.getAnimationProcessor().getBone(side + "_detainer_joint1");
         CoreGeoBone joint2 = this.getAnimationProcessor().getBone(side + "_detainer_joint2");
-        CoreGeoBone wristLevel = this.getAnimationProcessor().getBone(side + "_detainer_wrist_level");
         CoreGeoBone joint3 = this.getAnimationProcessor().getBone(side + "_detainer_joint3");
+        CoreGeoBone wristLevel = this.getAnimationProcessor().getBone(side + "_detainer_wrist_level");
+        CoreGeoBone wristRoll = this.getAnimationProcessor().getBone(side + "_detainer_wrist_roll");
 
-        if (joint1 == null || joint2 == null || joint3 == null) return;
+        if (joint1 == null || joint2 == null || joint3 == null || wristLevel == null || wristRoll == null) return;
 
         float dt = st.initialized ? Mth.clamp((nowNano - st.lastNano) / 1_000_000_000.0F, 0.001F, 0.08F) : 0.05F;
         st.lastNano = nowNano;
-        float blend = 1.0F - (float) Math.exp(-10.5F * dt);
+        float blend = 1.0F - (float) Math.exp(-11.0F * dt);
+
+        // Base 3-bend silhouette angles (matching image_2b59bc.jpg):
+        // Bend 1 (+26 deg back), Bend 2 (-62 deg forward), Bend 3 (+22 deg down-forward), Level (+14 deg -> 0 deg horizontal)
+        float baseJ1X = 26.0F * Mth.DEG_TO_RAD;
+        float baseJ1Z = -sign * 10.0F * Mth.DEG_TO_RAD;
+        float baseJ2X = -62.0F * Mth.DEG_TO_RAD;
+        float baseJ3X = 22.0F * Mth.DEG_TO_RAD;
+        float baseLvlX = 14.0F * Mth.DEG_TO_RAD;
+        float baseLvlZ = sign * 10.0F * Mth.DEG_TO_RAD; // Keeps grippers completely upright and untwisted
 
         float targetJ1X, targetJ1Y, targetJ1Z;
         float targetJ2X, targetJ2Y;
-        float targetWristLevelX;
         float targetJ3X, targetJ3Y;
+        float targetLvlX, targetLvlZ;
+        float targetWristYaw;
         float spinAngularVel;
 
         if (!clawAim) {
-            // R OFF: 3-bend mechanical arms mounted on top of the enlarged backpack,
-            // grippers facing straight forward, ZERO rotation
-            targetJ1X = 0.0F;
+            // R OFF: Exact 3-bend tall posture above shoulders/head, ZERO rotation
+            targetJ1X = baseJ1X;
             targetJ1Y = 0.0F;
-            targetJ1Z = 0.0F;
-            targetJ2X = 0.0F;
+            targetJ1Z = baseJ1Z;
+            targetJ2X = baseJ2X;
             targetJ2Y = 0.0F;
-            targetWristLevelX = 0.0F;
-            targetJ3X = 0.0F;
+            targetJ3X = baseJ3X;
             targetJ3Y = 0.0F;
+            targetLvlX = baseLvlX;
+            targetLvlZ = baseLvlZ;
+            targetWristYaw = 0.0F;
             spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Lower down to HALFWAY DOWN THE PLAYER'S ARMS (Y ~ 18.2, Z ~ -8.8)
-            // and turn both "ㄷ" grippers inward toward the body (+/-90 deg Y) so they form a SQUARE ("□")!
-            targetJ1X = -74.0F * Mth.DEG_TO_RAD - headPitchRad * 0.25F;
-            targetJ1Y = relHeadYawRad * 0.55F;
-            targetJ1Z = sign * 0.03F;
-            targetJ2X = 0.0F;
-            targetJ2Y = relHeadYawRad * 0.25F;
-            targetWristLevelX = 74.0F * Mth.DEG_TO_RAD - headPitchRad * 0.45F; // Keep grippers level & upright!
-            targetJ3X = 0.0F;
-            targetJ3Y = -sign * ((float) (Math.PI * 0.5)) + relHeadYawRad * 0.20F; // +/-90 deg inward -> Square ("□")!
+            // Strictly LOCKED in front of the body at half-arm height (Y ~ 18.2),
+            // with both "ㄷ" grippers turned +/-90 deg inward toward the center to form a fixed SQUARE ("□")!
+            targetJ1X = -79.0F * Mth.DEG_TO_RAD;
+            targetJ1Y = 0.0F;
+            targetJ1Z = -sign * 15.0F * Mth.DEG_TO_RAD;
+            targetJ2X = -20.0F * Mth.DEG_TO_RAD;
+            targetJ2Y = 0.0F;
+            targetJ3X = 20.0F * Mth.DEG_TO_RAD;
+            targetJ3Y = 0.0F;
+            targetLvlX = 79.0F * Mth.DEG_TO_RAD; // Cancels (-79 - 20 + 20) = -79 -> 0 deg horizontal!
+            targetLvlZ = sign * 15.0F * Mth.DEG_TO_RAD; // Cancels J1Z -> 0 deg upright!
+            targetWristYaw = sign * ((float) (Math.PI * 0.5)); // +/-90 deg inward -> Fixed Square ("□")!
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
-            // R ON + Firing twin continuous laser beams: tracks BOTH horizontal (left/right) and vertical (up/down) look!
-            float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.018F;
-            targetJ1X = -headPitchRad * 0.30F + jitter;
-            targetJ1Y = relHeadYawRad * 0.60F - sign * 0.04F;
-            targetJ1Z = 0.0F;
-            targetJ2X = -headPitchRad * 0.35F;
-            targetJ2Y = relHeadYawRad * 0.25F;
-            targetWristLevelX = -headPitchRad * 0.35F;
-            targetJ3X = 0.0F;
-            targetJ3Y = relHeadYawRad * 0.15F + sign * 0.04F;
+            // R ON + Firing twin continuous laser beams: tracks left/right & up/down gaze
+            float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.016F;
+            targetJ1X = baseJ1X - headPitchRad * 0.30F + jitter;
+            targetJ1Y = yawTrackRad * 0.58F;
+            targetJ1Z = baseJ1Z;
+            targetJ2X = baseJ2X - headPitchRad * 0.35F;
+            targetJ2Y = yawTrackRad * 0.24F;
+            targetJ3X = baseJ3X - headPitchRad * 0.35F;
+            targetJ3Y = yawTrackRad * 0.18F;
+            targetLvlX = baseLvlX;
+            targetLvlZ = baseLvlZ;
+            targetWristYaw = 0.0F;
             spinAngularVel = 14.0F * -sign;
         } else if (clawCharging) {
-            // R ON + Left-Click 2.0s Charging: tracks left/right & up/down gaze and spins rapidly
+            // R ON + Left-Click 2.0s Charging: tracks left/right & up/down gaze & spins rapidly
             float chargeRatio = Mth.clamp(chargeTicks / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
-            targetJ1X = -headPitchRad * 0.30F;
-            targetJ1Y = relHeadYawRad * 0.60F - sign * 0.05F;
-            targetJ1Z = 0.0F;
-            targetJ2X = -headPitchRad * 0.35F;
-            targetJ2Y = relHeadYawRad * 0.25F;
-            targetWristLevelX = -headPitchRad * 0.35F;
-            targetJ3X = 0.0F;
-            targetJ3Y = relHeadYawRad * 0.15F + sign * 0.05F;
+            targetJ1X = baseJ1X - headPitchRad * 0.30F;
+            targetJ1Y = yawTrackRad * 0.58F;
+            targetJ1Z = baseJ1Z;
+            targetJ2X = baseJ2X - headPitchRad * 0.35F;
+            targetJ2Y = yawTrackRad * 0.24F;
+            targetJ3X = baseJ3X - headPitchRad * 0.35F;
+            targetJ3Y = yawTrackRad * 0.18F;
+            targetLvlX = baseLvlX;
+            targetLvlZ = baseLvlZ;
+            targetWristYaw = 0.0F;
             spinAngularVel = (3.5F + 24.0F * chargeRatio) * -sign;
         } else {
             // R ON (Active Aim Switch):
-            // Tracks player's gaze LEFT, RIGHT, UP, and DOWN across all 3 joints and rotates continuously!
-            float subtleBreath = (float) Math.sin(elapsedSec * 2.2 + sign) * 0.025F;
-            targetJ1X = -headPitchRad * 0.30F + subtleBreath;
-            targetJ1Y = relHeadYawRad * 0.62F - sign * 0.03F;
-            targetJ1Z = 0.0F;
-            targetJ2X = -headPitchRad * 0.35F - subtleBreath * 0.5F;
-            targetJ2Y = relHeadYawRad * 0.23F;
-            targetWristLevelX = -headPitchRad * 0.35F;
-            targetJ3X = 0.0F;
-            targetJ3Y = relHeadYawRad * 0.15F + sign * 0.03F;
+            // Tracks player's gaze LEFT, RIGHT, UP, and DOWN and rotates continuously!
+            float subtleBreath = (float) Math.sin(elapsedSec * 2.2 + sign) * 0.022F;
+            targetJ1X = baseJ1X - headPitchRad * 0.30F + subtleBreath;
+            targetJ1Y = yawTrackRad * 0.60F;
+            targetJ1Z = baseJ1Z;
+            targetJ2X = baseJ2X - headPitchRad * 0.35F - subtleBreath * 0.5F;
+            targetJ2Y = yawTrackRad * 0.22F;
+            targetJ3X = baseJ3X - headPitchRad * 0.35F;
+            targetJ3Y = yawTrackRad * 0.18F;
+            targetLvlX = baseLvlX;
+            targetLvlZ = baseLvlZ;
+            targetWristYaw = 0.0F;
             spinAngularVel = 1.75F * -sign;
         }
 
@@ -219,9 +239,11 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             st.j1Z = targetJ1Z;
             st.j2X = targetJ2X;
             st.j2Y = targetJ2Y;
-            st.wristLevelX = targetWristLevelX;
             st.j3X = targetJ3X;
             st.j3Y = targetJ3Y;
+            st.lvlX = targetLvlX;
+            st.lvlZ = targetLvlZ;
+            st.wristYaw = targetWristYaw;
             st.initialized = true;
         } else {
             st.j1X = Mth.lerp(blend, st.j1X, targetJ1X);
@@ -229,16 +251,18 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             st.j1Z = Mth.lerp(blend, st.j1Z, targetJ1Z);
             st.j2X = Mth.lerp(blend, st.j2X, targetJ2X);
             st.j2Y = Mth.lerp(blend, st.j2Y, targetJ2Y);
-            st.wristLevelX = Mth.lerp(blend, st.wristLevelX, targetWristLevelX);
             st.j3X = Mth.lerp(blend, st.j3X, targetJ3X);
             st.j3Y = Mth.lerp(blend, st.j3Y, targetJ3Y);
+            st.lvlX = Mth.lerp(blend, st.lvlX, targetLvlX);
+            st.lvlZ = Mth.lerp(blend, st.lvlZ, targetLvlZ);
+            st.wristYaw = Mth.lerp(blend, st.wristYaw, targetWristYaw);
         }
 
         if (clawAbsorbing) {
-            float diff = Mth.wrapDegrees((0.0F - st.j3Roll) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
-            st.j3Roll += diff * blend;
+            float diff = Mth.wrapDegrees((0.0F - st.wristRoll) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
+            st.wristRoll += diff * blend;
         } else if (Math.abs(spinAngularVel) > 0.001F) {
-            st.j3Roll = (st.j3Roll + spinAngularVel * dt) % twoPi;
+            st.wristRoll = (st.wristRoll + spinAngularVel * dt) % twoPi;
         }
 
         joint1.setRotX(st.j1X);
@@ -248,12 +272,13 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         joint2.setRotX(st.j2X);
         joint2.setRotY(st.j2Y);
 
-        if (wristLevel != null) {
-            wristLevel.setRotX(st.wristLevelX);
-        }
-
         joint3.setRotX(st.j3X);
         joint3.setRotY(st.j3Y);
-        joint3.setRotZ(st.j3Roll);
+
+        wristLevel.setRotX(st.lvlX);
+        wristLevel.setRotZ(st.lvlZ);
+
+        wristRoll.setRotY(st.wristYaw);
+        wristRoll.setRotZ(st.wristRoll);
     }
 }

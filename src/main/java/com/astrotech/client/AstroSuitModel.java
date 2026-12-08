@@ -19,22 +19,16 @@ import java.util.UUID;
 
 public class AstroSuitModel extends GeoModel<AstroSuitItem> {
 
-    private static class ArmAnimState {
-        float mountX, mountY, mountZ;
-        float boomX, boomY;
-        float elbowX, elbowY;
-        float forearmX;
-        float gimbalX, gimbalY, gimbalZ;
-        float wristRoll;
-        float jawOpen;
-        float jawTipAngle;
-        float sideProngAngle;
+    private static class Arm3JointState {
+        float j1X, j1Y, j1Z;
+        float j2X, j2Y;
+        float j3X, j3Y, j3Roll;
         long lastNano = 0L;
         boolean initialized = false;
     }
 
-    private static final Map<UUID, ArmAnimState> RIGHT_ARM_STATES = new HashMap<>();
-    private static final Map<UUID, ArmAnimState> LEFT_ARM_STATES = new HashMap<>();
+    private static final Map<UUID, Arm3JointState> RIGHT_ARM_STATES = new HashMap<>();
+    private static final Map<UUID, Arm3JointState> LEFT_ARM_STATES = new HashMap<>();
 
     @Override
     public ResourceLocation getModelResource(AstroSuitItem animatable) {
@@ -114,209 +108,128 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             backLines.setRotZ((float) ((elapsedSec * speed) % twoPi));
         }
 
-        ArmAnimState rightState = RIGHT_ARM_STATES.computeIfAbsent(playerUuid, k -> new ArmAnimState());
-        ArmAnimState leftState = LEFT_ARM_STATES.computeIfAbsent(playerUuid, k -> new ArmAnimState());
+        Arm3JointState rightState = RIGHT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3JointState());
+        Arm3JointState leftState = LEFT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3JointState());
 
-        animateTallBackpackDetainerArm("right", -1, rightState, nowNano, elapsedSec, twoPi,
+        animate3JointDetainerArm("right", -1, rightState, nowNano, elapsedSec, twoPi,
                 clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, headPitchRad);
-        animateTallBackpackDetainerArm("left", 1, leftState, nowNano, elapsedSec, twoPi,
+        animate3JointDetainerArm("left", 1, leftState, nowNano, elapsedSec, twoPi,
                 clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, headPitchRad);
     }
 
-    private void animateTallBackpackDetainerArm(String side, int sign, ArmAnimState st,
-                                                long nowNano, double elapsedSec, float twoPi,
-                                                boolean clawAim, boolean clawCharging, int chargeTicks,
-                                                boolean clawFiring, boolean clawAbsorbing, float headPitchRad) {
-        CoreGeoBone mount = this.getAnimationProcessor().getBone(side + "_detainer_mount");
-        CoreGeoBone boom = this.getAnimationProcessor().getBone(side + "_detainer_boom");
-        CoreGeoBone elbow = this.getAnimationProcessor().getBone(side + "_detainer_elbow");
-        CoreGeoBone forearm = this.getAnimationProcessor().getBone(side + "_detainer_forearm");
-        CoreGeoBone wristGimbal = this.getAnimationProcessor().getBone(side + "_detainer_wrist_gimbal");
-        CoreGeoBone wrist = this.getAnimationProcessor().getBone(side + "_detainer_wrist");
-        CoreGeoBone jawTop = this.getAnimationProcessor().getBone(side + "_detainer_jaw_top");
-        CoreGeoBone jawTopTip = this.getAnimationProcessor().getBone(side + "_detainer_jaw_top_tip");
-        CoreGeoBone jawBottom = this.getAnimationProcessor().getBone(side + "_detainer_jaw_bottom");
-        CoreGeoBone jawBottomTip = this.getAnimationProcessor().getBone(side + "_detainer_jaw_bottom_tip");
-        CoreGeoBone jawSide = this.getAnimationProcessor().getBone(side + "_detainer_jaw_side");
+    private void animate3JointDetainerArm(String side, int sign, Arm3JointState st,
+                                          long nowNano, double elapsedSec, float twoPi,
+                                          boolean clawAim, boolean clawCharging, int chargeTicks,
+                                          boolean clawFiring, boolean clawAbsorbing, float headPitchRad) {
+        CoreGeoBone joint1 = this.getAnimationProcessor().getBone(side + "_detainer_joint1");
+        CoreGeoBone joint2 = this.getAnimationProcessor().getBone(side + "_detainer_joint2");
+        CoreGeoBone joint3 = this.getAnimationProcessor().getBone(side + "_detainer_joint3");
 
-        if (mount == null || wrist == null) return;
+        if (joint1 == null || joint2 == null || joint3 == null) return;
 
         float dt = st.initialized ? Mth.clamp((nowNano - st.lastNano) / 1_000_000_000.0F, 0.001F, 0.08F) : 0.05F;
         st.lastNano = nowNano;
-        // Smooth organic damping so lowering down beside the body and rising back up is fluid
-        float blend = 1.0F - (float) Math.exp(-8.5F * dt);
+        float blend = 1.0F - (float) Math.exp(-9.5F * dt);
 
-        float targetMountX, targetMountY, targetMountZ;
-        float targetBoomX, targetBoomY;
-        float targetElbowX, targetElbowY;
-        float targetForearmX;
-        float targetGimbalX, targetGimbalY, targetGimbalZ;
+        float targetJ1X, targetJ1Y, targetJ1Z;
+        float targetJ2X, targetJ2Y;
+        float targetJ3X, targetJ3Y;
         float spinAngularVel;
-        float targetJawOpen;
-        float targetJawTip;
-        float targetSideProng;
 
         if (!clawAim) {
-            // R OFF: Mounted on back backpack, rising vertically above head with the 2 grippers
-            // pointing straight forward (exact silhouette from concept drawing), ZERO rotation!
-            targetMountX = 0.0F;
-            targetMountY = 0.0F;
-            targetMountZ = 0.0F;
-            targetBoomX = 0.0F;
-            targetBoomY = 0.0F;
-            targetElbowX = 0.0F;
-            targetElbowY = 0.0F;
-            targetForearmX = 0.0F;
-            targetGimbalX = 0.0F;
-            targetGimbalY = 0.0F;
-            targetGimbalZ = 0.0F;
-            spinAngularVel = 0.0F; // No rotation when R is OFF
-            targetJawOpen = 0.0F;
-            targetJawTip = 0.0F;
-            targetSideProng = -sign * 0.35F;
+            // R OFF: Mounted vertically on top of the enlarged backpack, grippers facing straight forward,
+            // strictly NO rotation!
+            targetJ1X = 0.0F;
+            targetJ1Y = 0.0F;
+            targetJ1Z = 0.0F;
+            targetJ2X = 0.0F;
+            targetJ2Y = 0.0F;
+            targetJ3X = 0.0F;
+            targetJ3Y = 0.0F;
+            spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Smoothly lowers down from above the head to BESIDE THE BODY ("부드럽게 몸 옆까지 내려와서")
-            // while keeping wide spacing between the two arms and bending both "ㄷ" grippers
-            // 90 degrees sideways ("⊏" + "⊐") to form a square ("정사각형 모양")!
-            targetMountX = -0.34F - headPitchRad * 0.25F;
-            targetMountY = 0.0F;
-            targetMountZ = sign * 0.14F; // Flair slightly outward so arms clear shoulders cleanly as they lower
-            targetBoomX = -0.36F;
-            targetBoomY = 0.0F;
-            targetElbowX = 0.42F;
-            targetElbowY = 0.0F;
-            targetForearmX = 0.28F;
-            targetGimbalX = -headPitchRad * 0.35F;
-            targetGimbalY = -sign * ((float) (Math.PI * 0.5)); // +/-90 deg sideways turn -> Square ("□") shape!
-            targetGimbalZ = -sign * 0.14F; // Counter-tilt so the square stays upright and level
+            // Smoothly lowers Joint 1 + Joint 2 down beside the player's body with spacing between the arms,
+            // and turns Joint 3 ("ㄷ" gripper) +/-90 degrees sideways ("⊏" + "⊐") to form a Square ("□")!
+            targetJ1X = -0.62F - headPitchRad * 0.25F;
+            targetJ1Y = 0.0F;
+            targetJ1Z = sign * 0.14F;
+            targetJ2X = 0.42F;
+            targetJ2Y = 0.0F;
+            targetJ3X = 0.0F;
+            targetJ3Y = -sign * ((float) (Math.PI * 0.5)); // +/-90 deg sideways -> Square ("□") shape!
             spinAngularVel = 0.0F;
-            targetJawOpen = 0.0F;
-            targetJawTip = 0.0F;
-            targetSideProng = -sign * 0.50F;
         } else if (clawFiring) {
-            // R ON + Firing continuous laser beam until Left-Click release
-            float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.020F;
-            targetMountX = -headPitchRad * 0.35F + jitter;
-            targetMountY = -sign * 0.05F;
-            targetMountZ = 0.0F;
-            targetBoomX = -0.06F;
-            targetBoomY = 0.0F;
-            targetElbowX = 0.06F;
-            targetElbowY = 0.0F;
-            targetForearmX = 0.0F;
-            targetGimbalX = -headPitchRad * 0.65F;
-            targetGimbalY = sign * 0.06F;
-            targetGimbalZ = 0.0F;
-            spinAngularVel = 13.5F * -sign;
-            targetJawOpen = 0.22F;
-            targetJawTip = -0.14F;
-            targetSideProng = -sign * 0.42F;
+            // R ON + Firing twin continuous laser beams until Left-Click release
+            float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.018F;
+            targetJ1X = -headPitchRad * 0.30F + jitter;
+            targetJ1Y = -sign * 0.04F;
+            targetJ1Z = 0.0F;
+            targetJ2X = -headPitchRad * 0.35F;
+            targetJ2Y = 0.0F;
+            targetJ3X = -headPitchRad * 0.35F;
+            targetJ3Y = sign * 0.04F;
+            spinAngularVel = 14.0F * -sign;
         } else if (clawCharging) {
             // R ON + Left-Click 2.0s Charging: arms track look direction & spin wrists rapidly
             float chargeRatio = Mth.clamp(chargeTicks / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
-            targetMountX = -headPitchRad * 0.35F;
-            targetMountY = -sign * 0.06F;
-            targetMountZ = 0.0F;
-            targetBoomX = -0.08F;
-            targetBoomY = 0.0F;
-            targetElbowX = 0.08F;
-            targetElbowY = 0.0F;
-            targetForearmX = 0.0F;
-            targetGimbalX = -headPitchRad * 0.65F;
-            targetGimbalY = sign * 0.08F;
-            targetGimbalZ = 0.0F;
+            targetJ1X = -headPitchRad * 0.30F;
+            targetJ1Y = -sign * 0.05F;
+            targetJ1Z = 0.0F;
+            targetJ2X = -headPitchRad * 0.35F;
+            targetJ2Y = 0.0F;
+            targetJ3X = -headPitchRad * 0.35F;
+            targetJ3Y = sign * 0.05F;
             spinAngularVel = (3.5F + 24.0F * chargeRatio) * -sign;
-            targetJawOpen = 0.12F + 0.18F * chargeRatio;
-            targetJawTip = -0.08F - 0.10F * chargeRatio;
-            targetSideProng = -sign * 0.40F;
         } else {
             // R ON (Active Aim Switch):
-            // High above head/shoulders, tracks player's look direction ("내가 보는 방향 따라보면서")
-            // and rotates continuously ("회전하게")!
-            float subtleBreath = (float) Math.sin(elapsedSec * 2.2 + sign) * 0.03F;
-            targetMountX = -headPitchRad * 0.35F + subtleBreath;
-            targetMountY = -sign * 0.04F;
-            targetMountZ = 0.0F;
-            targetBoomX = -0.05F - subtleBreath * 0.5F;
-            targetBoomY = 0.0F;
-            targetElbowX = 0.05F + subtleBreath * 0.5F;
-            targetElbowY = 0.0F;
-            targetForearmX = 0.0F;
-            targetGimbalX = -headPitchRad * 0.65F;
-            targetGimbalY = sign * 0.04F;
-            targetGimbalZ = 0.0F;
-            spinAngularVel = 1.65F * -sign;
-            targetJawOpen = 0.06F;
-            targetJawTip = -0.04F;
-            targetSideProng = -sign * 0.36F;
+            // Tracks player's look direction across all 3 joints and rotates continuously!
+            float subtleBreath = (float) Math.sin(elapsedSec * 2.2 + sign) * 0.025F;
+            targetJ1X = -headPitchRad * 0.30F + subtleBreath;
+            targetJ1Y = -sign * 0.03F;
+            targetJ1Z = 0.0F;
+            targetJ2X = -headPitchRad * 0.35F - subtleBreath * 0.5F;
+            targetJ2Y = 0.0F;
+            targetJ3X = -headPitchRad * 0.35F;
+            targetJ3Y = sign * 0.03F;
+            spinAngularVel = 1.75F * -sign;
         }
 
         if (!st.initialized) {
-            st.mountX = targetMountX;
-            st.mountY = targetMountY;
-            st.mountZ = targetMountZ;
-            st.boomX = targetBoomX;
-            st.boomY = targetBoomY;
-            st.elbowX = targetElbowX;
-            st.elbowY = targetElbowY;
-            st.forearmX = targetForearmX;
-            st.gimbalX = targetGimbalX;
-            st.gimbalY = targetGimbalY;
-            st.gimbalZ = targetGimbalZ;
-            st.jawOpen = targetJawOpen;
-            st.jawTipAngle = targetJawTip;
-            st.sideProngAngle = targetSideProng;
+            st.j1X = targetJ1X;
+            st.j1Y = targetJ1Y;
+            st.j1Z = targetJ1Z;
+            st.j2X = targetJ2X;
+            st.j2Y = targetJ2Y;
+            st.j3X = targetJ3X;
+            st.j3Y = targetJ3Y;
             st.initialized = true;
         } else {
-            st.mountX = Mth.lerp(blend, st.mountX, targetMountX);
-            st.mountY = Mth.lerp(blend, st.mountY, targetMountY);
-            st.mountZ = Mth.lerp(blend, st.mountZ, targetMountZ);
-            st.boomX = Mth.lerp(blend, st.boomX, targetBoomX);
-            st.boomY = Mth.lerp(blend, st.boomY, targetBoomY);
-            st.elbowX = Mth.lerp(blend, st.elbowX, targetElbowX);
-            st.elbowY = Mth.lerp(blend, st.elbowY, targetElbowY);
-            st.forearmX = Mth.lerp(blend, st.forearmX, targetForearmX);
-            st.gimbalX = Mth.lerp(blend, st.gimbalX, targetGimbalX);
-            st.gimbalY = Mth.lerp(blend, st.gimbalY, targetGimbalY);
-            st.gimbalZ = Mth.lerp(blend, st.gimbalZ, targetGimbalZ);
-            st.jawOpen = Mth.lerp(blend, st.jawOpen, targetJawOpen);
-            st.jawTipAngle = Mth.lerp(blend, st.jawTipAngle, targetJawTip);
-            st.sideProngAngle = Mth.lerp(blend, st.sideProngAngle, targetSideProng);
+            st.j1X = Mth.lerp(blend, st.j1X, targetJ1X);
+            st.j1Y = Mth.lerp(blend, st.j1Y, targetJ1Y);
+            st.j1Z = Mth.lerp(blend, st.j1Z, targetJ1Z);
+            st.j2X = Mth.lerp(blend, st.j2X, targetJ2X);
+            st.j2Y = Mth.lerp(blend, st.j2Y, targetJ2Y);
+            st.j3X = Mth.lerp(blend, st.j3X, targetJ3X);
+            st.j3Y = Mth.lerp(blend, st.j3Y, targetJ3Y);
         }
 
         if (clawAbsorbing) {
-            float diff = Mth.wrapDegrees((0.0F - st.wristRoll) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
-            st.wristRoll += diff * blend;
+            float diff = Mth.wrapDegrees((0.0F - st.j3Roll) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
+            st.j3Roll += diff * blend;
         } else if (Math.abs(spinAngularVel) > 0.001F) {
-            st.wristRoll = (st.wristRoll + spinAngularVel * dt) % twoPi;
+            st.j3Roll = (st.j3Roll + spinAngularVel * dt) % twoPi;
         }
 
-        mount.setRotX(st.mountX);
-        mount.setRotY(st.mountY);
-        mount.setRotZ(st.mountZ);
-        if (boom != null) {
-            boom.setRotX(st.boomX);
-            boom.setRotY(st.boomY);
-        }
-        if (elbow != null) {
-            elbow.setRotX(st.elbowX);
-            elbow.setRotY(st.elbowY);
-        }
-        if (forearm != null) {
-            forearm.setRotX(st.forearmX);
-        }
-        if (wristGimbal != null) {
-            wristGimbal.setRotX(st.gimbalX);
-            wristGimbal.setRotY(st.gimbalY);
-            wristGimbal.setRotZ(st.gimbalZ);
-        }
-        wrist.setRotZ(st.wristRoll);
+        joint1.setRotX(st.j1X);
+        joint1.setRotY(st.j1Y);
+        joint1.setRotZ(st.j1Z);
 
-        if (jawTop != null) jawTop.setRotX(st.jawOpen);
-        if (jawTopTip != null) jawTopTip.setRotX(st.jawTipAngle);
-        if (jawBottom != null) jawBottom.setRotX(-st.jawOpen);
-        if (jawBottomTip != null) jawBottomTip.setRotX(-st.jawTipAngle);
-        if (jawSide != null) jawSide.setRotY(st.sideProngAngle);
+        joint2.setRotX(st.j2X);
+        joint2.setRotY(st.j2Y);
+
+        joint3.setRotX(st.j3X);
+        joint3.setRotY(st.j3Y);
+        joint3.setRotZ(st.j3Roll);
     }
 }

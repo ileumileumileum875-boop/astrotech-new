@@ -21,6 +21,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ComputeFovModifierEvent;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RegisterParticleProvidersEvent;
 import net.minecraftforge.client.event.RenderPlayerEvent;
@@ -325,6 +326,19 @@ public class ClientEvents {
             }
         }
 
+        // Suppress vanilla Left-Click & Right-Click interactions (doors, crafting tables, block breaking, etc.) when R is ON
+        @SubscribeEvent
+        public static void onInteractionKeyMappingTriggered(InputEvent.InteractionKeyMappingTriggered event) {
+            Minecraft mc = Minecraft.getInstance();
+            Player player = mc.player;
+            if (player != null && AstroFlightHandler.isWearingSuit(player) && clawAimMode) {
+                if (event.isAttack() || event.isUseItem() || event.isPickBlock()) {
+                    event.setSwingHand(false);
+                    event.setCanceled(true);
+                }
+            }
+        }
+
         @SubscribeEvent
         public static void onClientTick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
@@ -424,10 +438,14 @@ public class ClientEvents {
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_CONTROL)
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_CONTROL);
                 rCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_R);
-                leftMouseDown = mc.options.keyAttack.isDown()
-                                || GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
-                rightMouseDown = mc.options.keyUse.isDown()
-                                || GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_RIGHT) == GLFW.GLFW_PRESS;
+                leftMouseDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+                rightMouseDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_RIGHT) == GLFW.GLFW_PRESS;
+                if (clawAimMode) {
+                    while (mc.options.keyAttack.consumeClick()) {
+                    }
+                    while (mc.options.keyUse.consumeClick()) {
+                    }
+                }
             }
 
             boolean altJustPressed = altCurrentlyDown && !prevAltPressed;

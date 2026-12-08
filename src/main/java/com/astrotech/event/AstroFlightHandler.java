@@ -30,6 +30,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.entity.player.AttackEntityEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
@@ -80,10 +82,54 @@ public class AstroFlightHandler {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
     }
 
+    public static boolean isClawAimActive(Player player) {
+        return isWearingSuit(player) && player.getPersistentData().getBoolean("astrotech_claw_aim");
+    }
+
     public static boolean isClawAbsorbing(Player player) {
-        if (!isWearingSuit(player)) return false;
-        var d = player.getPersistentData();
-        return d.getBoolean("astrotech_claw_aim") && d.getBoolean("astrotech_claw_absorbing");
+        return isClawAimActive(player) && player.getPersistentData().getBoolean("astrotech_claw_absorbing");
+    }
+
+    @SubscribeEvent
+    public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
+        if (isClawAimActive(event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRightClickItem(PlayerInteractEvent.RightClickItem event) {
+        if (isClawAimActive(event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
+        if (isClawAimActive(event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onEntityInteractSpecific(PlayerInteractEvent.EntityInteractSpecific event) {
+        if (isClawAimActive(event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
+        if (isClawAimActive(event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onAttackEntity(AttackEntityEvent event) {
+        if (isClawAimActive(event.getEntity())) {
+            event.setCanceled(true);
+        }
     }
 
     public static float getCoreEnergy(Player player) {
@@ -239,7 +285,7 @@ public class AstroFlightHandler {
                 if (ModNetwork.CHANNEL != null) {
                     ModNetwork.CHANNEL.send(
                             PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                            new DetainerBeamPacket(player.getId(), false, 0, 0, 0, 0, 0, 0)
+                            new DetainerBeamPacket(player.getId(), false, 0, 0, 0, 0, 0, 0, 0, 0, 0)
                     );
                 }
             }
@@ -249,16 +295,28 @@ public class AstroFlightHandler {
         data.putBoolean("astrotech_was_firing_beam", true);
 
         Vec3 look = player.getLookAngle().normalize();
-        Vec3 start = player.getEyePosition().add(look.scale(1.15)).subtract(0.0, 0.08, 0.0);
+        Vec3 worldUp = new Vec3(0.0, 1.0, 0.0);
+        Vec3 lookRight = look.cross(worldUp);
+        if (lookRight.lengthSqr() < 1.0E-4) {
+            lookRight = new Vec3(1.0, 0.0, 0.0);
+        } else {
+            lookRight = lookRight.normalize();
+        }
+
+        Vec3 eyeStart = player.getEyePosition();
+        Vec3 highBase = player.position().add(0.0, player.isCrouching() ? 1.96 : 2.22, 0.0);
+        Vec3 rightStart = highBase.add(look.scale(0.64)).add(lookRight.scale(0.42));
+        Vec3 leftStart  = highBase.add(look.scale(0.64)).subtract(lookRight.scale(0.42));
+
         double range = 52.0;
-        Vec3 rayEnd = start.add(look.scale(range));
+        Vec3 rayEnd = eyeStart.add(look.scale(range));
 
         BlockHitResult blockHit = level.clip(new ClipContext(
-                start, rayEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
+                eyeStart, rayEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
         ));
         Vec3 actualEnd = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : rayEnd;
 
-        AABB searchBox = new AABB(start, actualEnd).inflate(1.35);
+        AABB searchBox = new AABB(eyeStart, actualEnd).inflate(1.45);
         List<LivingEntity> candidates = level.getEntitiesOfClass(
                 LivingEntity.class,
                 searchBox,
@@ -266,13 +324,13 @@ public class AstroFlightHandler {
         );
 
         LivingEntity hitEntity = null;
-        double bestDistSq = start.distanceToSqr(actualEnd);
+        double bestDistSq = eyeStart.distanceToSqr(actualEnd);
 
         for (LivingEntity cand : candidates) {
-            AABB expanded = cand.getBoundingBox().inflate(0.65);
-            Optional<Vec3> hitPt = expanded.clip(start, actualEnd);
+            AABB expanded = cand.getBoundingBox().inflate(0.70);
+            Optional<Vec3> hitPt = expanded.clip(eyeStart, actualEnd);
             if (hitPt.isPresent()) {
-                double dSq = start.distanceToSqr(hitPt.get());
+                double dSq = eyeStart.distanceToSqr(hitPt.get());
                 if (dSq < bestDistSq) {
                     bestDistSq = dSq;
                     hitEntity = cand;
@@ -287,18 +345,18 @@ public class AstroFlightHandler {
             return;
         }
 
-        // Rapid "드르르르륵" damage & crackle pulse every 2 ticks (0.1s)
+        // Rapid "드르르르륵" dual-beam damage & crackle pulse every 2 ticks (0.1s)
         if (player.tickCount % 2 == 0) {
-            level.playSound(null, start.x, start.y, start.z,
-                    SoundEvents.GUARDIAN_ATTACK, SoundSource.PLAYERS, 1.15F, 1.85F);
+            level.playSound(null, eyeStart.x, eyeStart.y, eyeStart.z,
+                    SoundEvents.GUARDIAN_ATTACK, SoundSource.PLAYERS, 1.25F, 1.85F);
             level.playSound(null, actualEnd.x, actualEnd.y, actualEnd.z,
-                    SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 0.70F, 1.95F);
+                    SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 0.75F, 1.95F);
 
             ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
                     ? ModParticles.ASTRO_SPARK.get()
                     : ParticleTypes.FLAME;
-            level.sendParticles(spark, actualEnd.x, actualEnd.y, actualEnd.z, 10, 0.30, 0.30, 0.30, 0.20);
-            level.sendParticles(ParticleTypes.FLAME, actualEnd.x, actualEnd.y, actualEnd.z, 6, 0.22, 0.22, 0.22, 0.12);
+            level.sendParticles(spark, actualEnd.x, actualEnd.y, actualEnd.z, 12, 0.35, 0.35, 0.35, 0.22);
+            level.sendParticles(ParticleTypes.FLAME, actualEnd.x, actualEnd.y, actualEnd.z, 8, 0.25, 0.25, 0.25, 0.14);
 
             if (hitEntity != null) {
                 hitEntity.invulnerableTime = 0;
@@ -318,7 +376,9 @@ public class AstroFlightHandler {
             ModNetwork.CHANNEL.send(
                     PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
                     new DetainerBeamPacket(player.getId(), true,
-                            start.x, start.y, start.z, actualEnd.x, actualEnd.y, actualEnd.z)
+                            rightStart.x, rightStart.y, rightStart.z,
+                            leftStart.x, leftStart.y, leftStart.z,
+                            actualEnd.x, actualEnd.y, actualEnd.z)
             );
         }
     }

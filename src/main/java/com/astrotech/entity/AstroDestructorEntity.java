@@ -1,6 +1,8 @@
 package com.astrotech.entity;
 
+import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.init.ModParticles;
+import net.minecraft.server.level.ServerPlayer;
 import com.astrotech.network.ModNetwork;
 import com.astrotech.network.WarpShockwavePacket;
 import net.minecraft.core.BlockPos;
@@ -512,6 +514,10 @@ public class AstroDestructorEntity extends Monster implements GeoEntity, IAstroU
                 serverLevel.sendParticles(ParticleTypes.FLAME, actualEnd.x, actualEnd.y, actualEnd.z, 5, 0.16, 0.16, 0.16, 0.08);
 
                 if (hitEntity != null && !IAstroUnit.isAstroUnit(hitEntity)) {
+                    if (hitEntity instanceof ServerPlayer sp
+                            && AstroFlightHandler.tryAbsorbIncomingLaser(sp, origin, 8.5F)) {
+                        return;
+                    }
                     // Strip invulnerability frames BEFORE and AFTER hurt() so continuous beam deals rapid "드르르르륵" damage!
                     hitEntity.invulnerableTime = 0;
                     hitEntity.hurt(this.destructor.damageSources().mobAttack(this.destructor), CONTINUOUS_BEAM_TICK_DAMAGE);

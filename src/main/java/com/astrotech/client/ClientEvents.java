@@ -5,6 +5,7 @@ import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.init.ModEntities;
 import com.astrotech.init.ModParticles;
 import com.astrotech.network.BoostStatePacket;
+import com.astrotech.network.ClawStatePacket;
 import com.astrotech.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -69,7 +70,18 @@ public class ClientEvents {
         private static boolean lastSyncedHasWish = false;
         private static Vec3 lastSyncedWishDir = Vec3.ZERO;
 
+        // Detainer Mechanical Claw States
+        private static boolean clawAimMode = false; // Toggled by R key
+        private static boolean prevRPressed = false;
+        private static int leftHoldTicks = 0;
+        private static int clawChargeTicks = 0;
+        private static boolean clawAbsorbing = false;
+        private static boolean lastSyncedClawAim = false;
+        private static boolean lastSyncedClawCharging = false;
+        private static boolean lastSyncedClawAbsorbing = false;
+
         private static float clientCoreEnergy = AstroFlightHandler.CORE_MAX_ENERGY;
+        private static float clientExtraEnergy = 0.0F;
         private static int clientOverheatTicks = 0;
         private static int clientHitAlertTicks = 0;
         private static int localOverheatStartTick = -100;
@@ -85,6 +97,10 @@ public class ClientEvents {
 
         public static float getClientCoreEnergyRatio() {
             return Mth.clamp(clientCoreEnergy / AstroFlightHandler.CORE_MAX_ENERGY, 0.0F, 1.0F);
+        }
+
+        public static float getClientExtraEnergyRatio() {
+            return Mth.clamp(clientExtraEnergy / AstroFlightHandler.EXTRA_MAX_ENERGY, 0.0F, 1.0F);
         }
 
         public static boolean isClientCoreOverheated() {
@@ -111,15 +127,18 @@ public class ClientEvents {
             }
         }
 
-        public static void applyServerCoreState(float energy, int overheatTicks, int hitAlertTicks, boolean forceDisableBoost) {
+        public static void applyServerCoreState(float energy, float extraEnergy, int overheatTicks, int hitAlertTicks, boolean forceDisableBoost) {
             Minecraft mc = Minecraft.getInstance();
             Player player = mc.player;
 
+            clientExtraEnergy = Mth.clamp(extraEnergy, 0.0F, AstroFlightHandler.EXTRA_MAX_ENERGY);
             clientHitAlertTicks = Math.max(0, hitAlertTicks);
 
-            // Ignore stale non-overheat packets that were already in flight right when client entered overheat
             if (overheatTicks <= 0 && !forceDisableBoost && clientOverheatTicks > 0
                     && player != null && (player.tickCount - localOverheatStartTick) < 10) {
+                if (player != null) {
+                    player.getPersistentData().putFloat("astrotech_extra_energy", clientExtraEnergy);
+                }
                 return;
             }
 
@@ -137,6 +156,7 @@ public class ClientEvents {
                 var data = player.getPersistentData();
                 data.putBoolean("astrotech_core_init", true);
                 data.putFloat("astrotech_core_energy", clientCoreEnergy);
+                data.putFloat("astrotech_extra_energy", clientExtraEnergy);
                 data.putInt("astrotech_core_overheat", clientOverheatTicks);
             }
 
@@ -312,6 +332,10 @@ public class ClientEvents {
             if (player == null || level == null) {
                 prevWheelCenter = null;
                 prevCtrlPressed = false;
+                prevRPressed = false;
+                leftHoldTicks = 0;
+                clawChargeTicks = 0;
+                clawAbsorbing = false;
                 return;
             }
 
@@ -321,13 +345,23 @@ public class ClientEvents {
                 accelMode = false;
                 prevAltPressed = false;
                 prevCtrlPressed = false;
+                prevRPressed = false;
+                clawAimMode = false;
+                leftHoldTicks = 0;
+                clawChargeTicks = 0;
+                clawAbsorbing = false;
                 prevWheelCenter = null;
                 currentBodyLean = 0.0F;
                 currentBodyBank = 0.0F;
                 clientHitAlertTicks = 0;
-                player.getPersistentData().putBoolean("astrotech_boost", false);
-                player.getPersistentData().putBoolean("astrotech_ctrl", false);
-                player.getPersistentData().putBoolean("astrotech_has_wish", false);
+                var d = player.getPersistentData();
+                d.putBoolean("astrotech_boost", false);
+                d.putBoolean("astrotech_ctrl", false);
+                d.putBoolean("astrotech_has_wish", false);
+                d.putBoolean("astrotech_claw_aim", false);
+                d.putBoolean("astrotech_claw_charging", false);
+                d.putInt("astrotech_claw_charge_ticks", 0);
+                d.putBoolean("astrotech_claw_absorbing", false);
                 return;
             }
 
@@ -347,9 +381,16 @@ public class ClientEvents {
                 float drain = (player.getAbilities().flying && player.getPersistentData().getBoolean("astrotech_was_moving"))
                         ? AstroFlightHandler.DRAIN_WARP_MOVING_PER_TICK
                         : AstroFlightHandler.DRAIN_WARP_HOVER_PER_TICK;
-                clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - drain);
-                if (clientCoreEnergy <= 0.05F) {
-                    enterLocalOverheat(player);
+                if (clientExtraEnergy > 0.0F) {
+                    float used = Math.min(clientExtraEnergy, drain);
+                    clientExtraEnergy -= used;
+                    drain -= used;
+                }
+                if (drain > 0.0F) {
+                    clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - drain);
+                    if (clientCoreEnergy <= 0.05F) {
+                        enterLocalOverheat(player);
+                    }
                 }
             } else if (clientCoreEnergy < AstroFlightHandler.CORE_MAX_ENERGY) {
                 clientCoreEnergy = Math.min(AstroFlightHandler.CORE_MAX_ENERGY,
@@ -359,11 +400,15 @@ public class ClientEvents {
             var pData = player.getPersistentData();
             pData.putBoolean("astrotech_core_init", true);
             pData.putFloat("astrotech_core_energy", clientCoreEnergy);
+            pData.putFloat("astrotech_extra_energy", clientExtraEnergy);
             pData.putInt("astrotech_core_overheat", clientOverheatTicks);
 
             boolean altCurrentlyDown = false;
             boolean spaceDown = false;
             boolean ctrlCurrentlyDown = false;
+            boolean rCurrentlyDown = false;
+            boolean leftMouseDown = false;
+            boolean rightMouseDown = false;
 
             if (mc.screen == null && mc.getWindow() != null) {
                 long window = mc.getWindow().getWindow();
@@ -373,17 +418,106 @@ public class ClientEvents {
                 ctrlCurrentlyDown = mc.options.keySprint.isDown()
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_CONTROL)
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_CONTROL);
+                rCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_R);
+                leftMouseDown = mc.options.keyAttack.isDown()
+                                || GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+                rightMouseDown = mc.options.keyUse.isDown()
+                                || GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_RIGHT) == GLFW.GLFW_PRESS;
             }
 
             boolean altJustPressed = altCurrentlyDown && !prevAltPressed;
             boolean ctrlJustPressed = ctrlCurrentlyDown && !prevCtrlPressed;
+            boolean rJustPressed = rCurrentlyDown && !prevRPressed;
+
+            // R key toggle: Detainer Mechanical Arms forward look-tracking switch
+            if (rJustPressed) {
+                clawAimMode = !clawAimMode;
+                if (clawAimMode) {
+                    player.playSound(SoundEvents.PISTON_EXTEND, 0.85F, 1.45F);
+                    player.playSound(SoundEvents.BEACON_ACTIVATE, 0.45F, 1.85F);
+                } else {
+                    player.playSound(SoundEvents.PISTON_CONTRACT, 0.85F, 1.25F);
+                }
+            }
+            prevRPressed = rCurrentlyDown;
+
+            // Right-Click Hold: Deploy Detainer Claws in front & open jaws to absorb incoming lasers
+            boolean prevAbsorbing = clawAbsorbing;
+            clawAbsorbing = rightMouseDown && !player.isUsingItem();
+            if (clawAbsorbing && !prevAbsorbing) {
+                player.playSound(SoundEvents.PISTON_EXTEND, 0.85F, 1.35F);
+                player.playSound(SoundEvents.BEACON_ACTIVATE, 0.50F, 1.75F);
+            } else if (!clawAbsorbing && prevAbsorbing) {
+                player.playSound(SoundEvents.PISTON_CONTRACT, 0.75F, 1.20F);
+            }
+
+            // Left-Click Hold (3.5s = 70 ticks): Rotate claws & grow spherical laser orb -> Fire Beam!
+            boolean fireChargedLaserNow = false;
+            boolean isChargingNow = false;
+
+            if (leftMouseDown && !clawAbsorbing) {
+                leftHoldTicks++;
+                // Start spinning & charging after 3 ticks (0.15s) so quick melee taps still work
+                if (leftHoldTicks >= 3) {
+                    float totalAvailableEnergy = clientCoreEnergy + clientExtraEnergy;
+                    if (totalAvailableEnergy >= AstroFlightHandler.CLAW_LASER_ENERGY_COST || !isClientCoreOverheated()) {
+                        isChargingNow = true;
+                        clawChargeTicks++;
+
+                        // Rising charge hum & mechanical whirl audio
+                        if (clawChargeTicks % 5 == 0) {
+                            float ratio = Mth.clamp(clawChargeTicks / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
+                            level.playLocalSound(player.getX(), player.getY() + 1.2, player.getZ(),
+                                    SoundEvents.BEACON_AMBIENT, SoundSource.PLAYERS,
+                                    0.35F + 0.35F * ratio, 0.85F + 1.15F * ratio, false);
+                        }
+
+                        if (clawChargeTicks >= AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS) {
+                            fireChargedLaserNow = true;
+                            clawChargeTicks = 0;
+                            leftHoldTicks = -8; // Brief post-fire cooldown before next charge cycle
+                            isChargingNow = false;
+                        }
+                    } else if (leftHoldTicks == 3) {
+                        player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.70F);
+                    }
+                }
+            } else {
+                leftHoldTicks = 0;
+                clawChargeTicks = 0;
+                isChargingNow = false;
+            }
+
+            pData.putBoolean("astrotech_claw_aim", clawAimMode);
+            pData.putBoolean("astrotech_claw_charging", isChargingNow);
+            pData.putInt("astrotech_claw_charge_ticks", clawChargeTicks);
+            pData.putBoolean("astrotech_claw_absorbing", clawAbsorbing);
+
+            if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
+                boolean clawChanged = (clawAimMode != lastSyncedClawAim)
+                        || (isChargingNow != lastSyncedClawCharging)
+                        || (clawAbsorbing != lastSyncedClawAbsorbing)
+                        || fireChargedLaserNow
+                        || (isChargingNow && clawChargeTicks % 4 == 0);
+                if (clawChanged) {
+                    lastSyncedClawAim = clawAimMode;
+                    lastSyncedClawCharging = isChargingNow;
+                    lastSyncedClawAbsorbing = clawAbsorbing;
+                    try {
+                        ModNetwork.CHANNEL.sendToServer(new ClawStatePacket(
+                                clawAimMode, isChargingNow, clawChargeTicks, clawAbsorbing, fireChargedLaserNow
+                        ));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
 
             if (altJustPressed) {
                 if (clientOverheatTicks > 0) {
                     userWantsBoost = false;
                     accelMode = false;
                     player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.65F);
-                } else if (!userWantsBoost && clientCoreEnergy < 5.0F) {
+                } else if (!userWantsBoost && (clientCoreEnergy + clientExtraEnergy) < 5.0F) {
                     userWantsBoost = false;
                     accelMode = false;
                     player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.75F);
@@ -398,7 +532,7 @@ public class ClientEvents {
                 }
             }
 
-            if (clientOverheatTicks > 0 || clientCoreEnergy <= 0.05F) {
+            if (clientOverheatTicks > 0 || (clientCoreEnergy + clientExtraEnergy) <= 0.05F) {
                 accelMode = false;
             } else {
                 accelMode = userWantsBoost;
@@ -415,17 +549,25 @@ public class ClientEvents {
             pData.putDouble("astrotech_wish_y", wishDir.y);
             pData.putDouble("astrotech_wish_z", wishDir.z);
 
-            // Detect one-shot Fighter-Jet Afterburner ignition when Alt + Ctrl is activated while airborne
             boolean triggerJetBurstNow = false;
             if (player.getAbilities().flying && accelMode && ctrlCurrentlyDown && clientOverheatTicks == 0) {
                 if (ctrlJustPressed || altJustPressed) {
-                    if (clientCoreEnergy >= AstroFlightHandler.COST_JET_BURST) {
+                    if ((clientCoreEnergy + clientExtraEnergy) >= AstroFlightHandler.COST_JET_BURST) {
                         triggerJetBurstNow = true;
-                        clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - AstroFlightHandler.COST_JET_BURST);
-                        pData.putFloat("astrotech_core_energy", clientCoreEnergy);
-                        if (clientCoreEnergy <= 0.05F) {
-                            enterLocalOverheat(player);
+                        float cost = AstroFlightHandler.COST_JET_BURST;
+                        if (clientExtraEnergy > 0.0F) {
+                            float used = Math.min(clientExtraEnergy, cost);
+                            clientExtraEnergy -= used;
+                            cost -= used;
                         }
+                        if (cost > 0.0F) {
+                            clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - cost);
+                            if (clientCoreEnergy <= 0.05F) {
+                                enterLocalOverheat(player);
+                            }
+                        }
+                        pData.putFloat("astrotech_core_energy", clientCoreEnergy);
+                        pData.putFloat("astrotech_extra_energy", clientExtraEnergy);
                     } else {
                         player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.70F);
                     }
@@ -448,7 +590,6 @@ public class ClientEvents {
             boolean wishChanged = (hasWish != lastSyncedHasWish)
                     || (hasWish && wishDir.distanceToSqr(lastSyncedWishDir) > 0.005);
 
-            // Sync `userWantsBoost` (NOT local-depletion-zeroed `accelMode`) so the server also drains to 0% and triggers Overheat!
             if (triggerJetBurstNow || userWantsBoost != lastSyncedBoostIntent || ctrlCurrentlyDown != lastSyncedCtrlState || wishChanged) {
                 if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
                     lastSyncedBoostIntent = userWantsBoost;

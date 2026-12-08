@@ -16,42 +16,81 @@ import net.minecraftforge.fml.common.Mod;
 public class CoreHudOverlay {
 
     private static float displayedRatio = 1.0F;
+    private static float displayedExtraRatio = 0.0F;
 
     public static final IGuiOverlay CORE_BATTERY_OVERLAY = (gui, guiGraphics, partialTick, screenWidth, screenHeight) -> {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.options.hideGui) return;
         if (!AstroFlightHandler.isWearingSuit(mc.player)) {
             displayedRatio = 1.0F;
+            displayedExtraRatio = 0.0F;
             return;
         }
 
         float targetRatio = ClientEvents.ForgeBusEvents.getClientCoreEnergyRatio();
+        float targetExtraRatio = ClientEvents.ForgeBusEvents.getClientExtraEnergyRatio();
         boolean overheated = ClientEvents.ForgeBusEvents.isClientCoreOverheated();
         int overheatTicks = ClientEvents.ForgeBusEvents.getClientOverheatTicks();
         boolean hitFlash = ClientEvents.ForgeBusEvents.isClientCoreHitFlash();
         boolean accelMode = mc.player.getPersistentData().getBoolean("astrotech_boost");
+        boolean absorbing = mc.player.getPersistentData().getBoolean("astrotech_claw_absorbing");
 
         if (overheated) {
             displayedRatio = 0.0F;
         } else {
             displayedRatio = Mth.lerp(0.28F, displayedRatio, targetRatio);
         }
+        displayedExtraRatio = Mth.lerp(0.28F, displayedExtraRatio, targetExtraRatio);
 
-        // Sleek battery dimensions positioned to the right of the vanilla hotbar
-        int bodyW = 78;
+        // Battery dimensions positioned to the right of the vanilla hotbar
+        int bodyW = 82;
         int bodyH = 18;
         int capW = 4;
         int capH = 8;
 
-        int x = Math.min(screenWidth - bodyW - capW - 8, (screenWidth / 2) + 100);
-        int y = screenHeight - 23;
+        int baseX = Math.min(screenWidth - bodyW - capW - 8, (screenWidth / 2) + 100);
+        int coreY = screenHeight - 23;
+        int extraY = coreY - bodyH - 4; // Blue Extra Energy battery stacked directly ABOVE CORE battery
 
-        // Subtle micro-vibration on frontal core hit or overheat ignition
+        int coreX = baseX;
         if (hitFlash || (overheated && overheatTicks > AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS - 15)) {
             int shake = (mc.player.tickCount % 2 == 0) ? 1 : -1;
-            x += shake;
+            coreX += shake;
         }
 
+        // =========================================================================
+        // A) TOP BLUE BATTERY: "추가 에너지" (Extra Absorbed Energy)
+        // =========================================================================
+        int extraFrameColor = absorbing ? 0xFF40C4FF : (targetExtraRatio > 0.01F ? 0xFF2196F3 : 0xFF3E4C63);
+        guiGraphics.fill(baseX - 1, extraY - 1, baseX + bodyW + 1, extraY + bodyH + 1, 0xCC090B10);
+        guiGraphics.fill(baseX, extraY, baseX + bodyW, extraY + bodyH, extraFrameColor);
+        guiGraphics.fill(baseX + 2, extraY + 2, baseX + bodyW - 2, extraY + bodyH - 2, 0xEE0A101D);
+
+        int extraCapX = baseX + bodyW;
+        int extraCapY = extraY + (bodyH - capH) / 2;
+        guiGraphics.fill(extraCapX, extraCapY - 1, extraCapX + capW + 1, extraCapY + capH + 1, 0xCC090B10);
+        guiGraphics.fill(extraCapX, extraCapY, extraCapX + capW, extraCapY + capH, extraFrameColor);
+
+        int extraInnerX = baseX + 3;
+        int extraInnerY = extraY + 3;
+        int innerMaxW = bodyW - 6;
+        int innerH = bodyH - 6;
+
+        int extraFillW = Math.round(innerMaxW * Mth.clamp(displayedExtraRatio, 0.0F, 1.0F));
+        if (extraFillW > 0) {
+            guiGraphics.fill(extraInnerX, extraInnerY, extraInnerX + extraFillW, extraInnerY + innerH, 0xFF1565C0);
+            guiGraphics.fill(extraInnerX, extraInnerY, extraInnerX + extraFillW, extraInnerY + 3, 0x8882B1FF);
+        }
+        for (int i = 1; i < 5; i++) {
+            int divX = extraInnerX + (innerMaxW * i) / 5;
+            guiGraphics.fill(divX, extraInnerY, divX + 1, extraInnerY + innerH, 0x88090B10);
+        }
+        int extraPct = Mth.clamp(Math.round(targetExtraRatio * 100.0F), 0, 100);
+        drawCenteredLabel(guiGraphics, mc, "추가 에너지 " + extraPct + "%", baseX + bodyW / 2, extraY + 5, 0xFFE3F2FD);
+
+        // =========================================================================
+        // B) BOTTOM ORANGE BATTERY: "CORE"
+        // =========================================================================
         int frameColor = 0xFF5C6475;
         if (hitFlash && (mc.player.tickCount % 4 < 2)) {
             frameColor = 0xFFFF3B30;
@@ -63,24 +102,19 @@ public class CoreHudOverlay {
             frameColor = 0xFFFF9E2C;
         }
 
-        // 1) Outer dark shadow + metallic casing + dark inner cavity
-        guiGraphics.fill(x - 1, y - 1, x + bodyW + 1, y + bodyH + 1, 0xCC090B10);
-        guiGraphics.fill(x, y, x + bodyW, y + bodyH, frameColor);
-        guiGraphics.fill(x + 2, y + 2, x + bodyW - 2, y + bodyH - 2, 0xEE0D1017);
+        guiGraphics.fill(coreX - 1, coreY - 1, coreX + bodyW + 1, coreY + bodyH + 1, 0xCC090B10);
+        guiGraphics.fill(coreX, coreY, coreX + bodyW, coreY + bodyH, frameColor);
+        guiGraphics.fill(coreX + 2, coreY + 2, coreX + bodyW - 2, coreY + bodyH - 2, 0xEE0D1017);
 
-        // 2) Positive (+) battery terminal cap on the right
-        int capX = x + bodyW;
-        int capY = y + (bodyH - capH) / 2;
+        int capX = coreX + bodyW;
+        int capY = coreY + (bodyH - capH) / 2;
         guiGraphics.fill(capX, capY - 1, capX + capW + 1, capY + capH + 1, 0xCC090B10);
         guiGraphics.fill(capX, capY, capX + capW, capY + capH, frameColor);
 
-        int innerX = x + 3;
-        int innerY = y + 3;
-        int innerMaxW = bodyW - 6;
-        int innerH = bodyH - 6;
+        int innerX = coreX + 3;
+        int innerY = coreY + 3;
 
         if (overheated) {
-            // 7.5s cooling countdown bar
             float coolRatio = Mth.clamp(overheatTicks / (float) AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS, 0.0F, 1.0F);
             int coolW = Math.round(innerMaxW * coolRatio);
 
@@ -92,9 +126,8 @@ public class CoreHudOverlay {
 
             float remainSec = overheatTicks / 20.0F;
             String label = String.format("OVERHEAT %.1fs", remainSec);
-            drawCenteredLabel(guiGraphics, mc, label, x + bodyW / 2, y + 5, 0xFFFFCDD2);
+            drawCenteredLabel(guiGraphics, mc, label, coreX + bodyW / 2, coreY + 5, 0xFFFFCDD2);
         } else {
-            // Smooth draining energy fill inside the battery
             int fillW = Math.round(innerMaxW * Mth.clamp(displayedRatio, 0.0F, 1.0F));
 
             int mainColor;
@@ -118,7 +151,6 @@ public class CoreHudOverlay {
                 guiGraphics.fill(innerX, innerY, innerX + fillW, innerY + 3, topGlossColor);
             }
 
-            // 5-cell battery grid dividers
             for (int i = 1; i < 5; i++) {
                 int divX = innerX + (innerMaxW * i) / 5;
                 guiGraphics.fill(divX, innerY, divX + 1, innerY + innerH, 0x88090B10);
@@ -126,7 +158,7 @@ public class CoreHudOverlay {
 
             int pct = Mth.clamp(Math.round(targetRatio * 100.0F), 0, 100);
             String label = "CORE " + pct + "%";
-            drawCenteredLabel(guiGraphics, mc, label, x + bodyW / 2, y + 5, 0xFFFFFFFF);
+            drawCenteredLabel(guiGraphics, mc, label, coreX + bodyW / 2, coreY + 5, 0xFFFFFFFF);
         }
     };
 

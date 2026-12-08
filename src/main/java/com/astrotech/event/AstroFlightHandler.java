@@ -1,11 +1,14 @@
 package com.astrotech.event;
 
 import com.astrotech.AstroTechMod;
+import com.astrotech.entity.AstroLaserEntity;
 import com.astrotech.init.ModItems;
 import com.astrotech.init.ModParticles;
 import com.astrotech.network.CoreStatePacket;
+import com.astrotech.network.DetainerBeamPacket;
 import com.astrotech.network.ModNetwork;
 import com.astrotech.network.WarpShockwavePacket;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
@@ -18,9 +21,12 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
@@ -31,6 +37,7 @@ import net.minecraftforge.network.PacketDistributor;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Mod.EventBusSubscriber(modid = AstroTechMod.MODID)
@@ -49,8 +56,9 @@ public class AstroFlightHandler {
     public static final float DETAINER_RAM_DAMAGE = 35.0F;
     public static final long DETAINER_RAM_TARGET_COOLDOWN_TICKS = 6L;
 
-    // Self-Generating Core Constants
+    // Self-Generating Core & Extra Absorbed Energy Constants
     public static final float CORE_MAX_ENERGY = 100.0F;
+    public static final float EXTRA_MAX_ENERGY = 100.0F;
     public static final int CORE_OVERHEAT_DURATION_TICKS = 150; // 7.5 seconds cooling lockout
     public static final float CORE_RECHARGE_PER_TICK = 0.85F;   // +17.0%/sec self-generation when Alt is OFF
     public static final float DRAIN_WARP_MOVING_PER_TICK = 0.36F;
@@ -61,10 +69,19 @@ public class AstroFlightHandler {
     public static final float COST_TERRAIN_BREAK_PER_BLOCK = 0.25F;
     public static final float MAX_TERRAIN_BREAK_HARDNESS = 12.0F;
 
+    // Detainer Mechanical Claw Constants
+    public static final int CLAW_CHARGE_REQUIRED_TICKS = 70; // 3.5 seconds (70 ticks)
+    public static final float CLAW_LASER_DAMAGE = 48.0F;
+    public static final float CLAW_LASER_ENERGY_COST = 28.0F;
+
     private static final Map<UUID, Map<UUID, Long>> DETAINER_RAM_COOLDOWNS = new HashMap<>();
 
     public static boolean isWearingSuit(Player player) {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
+    }
+
+    public static boolean isClawAbsorbing(Player player) {
+        return isWearingSuit(player) && player.getPersistentData().getBoolean("astrotech_claw_absorbing");
     }
 
     public static float getCoreEnergy(Player player) {
@@ -72,10 +89,24 @@ public class AstroFlightHandler {
         if (!data.getBoolean("astrotech_core_init")) {
             data.putBoolean("astrotech_core_init", true);
             data.putFloat("astrotech_core_energy", CORE_MAX_ENERGY);
+            data.putFloat("astrotech_extra_energy", 0.0F);
             data.putInt("astrotech_core_overheat", 0);
             data.putInt("astrotech_core_hit_alert", 0);
         }
         return Mth.clamp(data.getFloat("astrotech_core_energy"), 0.0F, CORE_MAX_ENERGY);
+    }
+
+    public static float getExtraEnergy(Player player) {
+        getCoreEnergy(player);
+        return Mth.clamp(player.getPersistentData().getFloat("astrotech_extra_energy"), 0.0F, EXTRA_MAX_ENERGY);
+    }
+
+    public static void addExtraEnergy(ServerPlayer player, float gain) {
+        if (player == null || gain <= 0.0F) return;
+        float cur = getExtraEnergy(player);
+        float next = Mth.clamp(cur + gain, 0.0F, EXTRA_MAX_ENERGY);
+        player.getPersistentData().putFloat("astrotech_extra_energy", next);
+        syncCoreStateToClient(player, isCoreOverheated(player));
     }
 
     public static int getCoreOverheatTicks(Player player) {
@@ -89,11 +120,12 @@ public class AstroFlightHandler {
     public static void syncCoreStateToClient(ServerPlayer player, boolean forceDisableBoost) {
         if (ModNetwork.CHANNEL != null && player != null) {
             float energy = getCoreEnergy(player);
+            float extra = getExtraEnergy(player);
             int overheat = getCoreOverheatTicks(player);
             int hitAlert = Math.max(0, player.getPersistentData().getInt("astrotech_core_hit_alert"));
             ModNetwork.CHANNEL.send(
                     PacketDistributor.PLAYER.with(() -> player),
-                    new CoreStatePacket(energy, overheat, hitAlert, forceDisableBoost)
+                    new CoreStatePacket(energy, extra, overheat, hitAlert, forceDisableBoost)
             );
         }
     }
@@ -116,7 +148,23 @@ public class AstroFlightHandler {
         syncCoreStateToClient(player, true);
     }
 
+    /**
+     * Spends Extra Energy ("추가 에너지") first before draining main CORE energy!
+     */
     public static void consumeCoreEnergy(ServerPlayer player, float amount, boolean syncImmediately) {
+        float extra = getExtraEnergy(player);
+        if (extra > 0.0F) {
+            float usedExtra = Math.min(extra, amount);
+            player.getPersistentData().putFloat("astrotech_extra_energy", extra - usedExtra);
+            amount -= usedExtra;
+            if (amount <= 0.001F) {
+                if (syncImmediately) {
+                    syncCoreStateToClient(player, isCoreOverheated(player));
+                }
+                return;
+            }
+        }
+
         if (isCoreOverheated(player)) {
             player.getPersistentData().putFloat("astrotech_core_energy", 0.0F);
             return;
@@ -128,6 +176,118 @@ public class AstroFlightHandler {
             triggerCoreOverheat(player);
         } else if (syncImmediately) {
             syncCoreStateToClient(player, false);
+        }
+    }
+
+    /**
+     * Called when an enemy laser or projectile hits a player whose Detainer Claws are deployed in front (Right-Click).
+     * Absorbs the energy into the blue "추가 에너지" battery and blocks damage!
+     */
+    public static boolean tryAbsorbIncomingLaser(ServerPlayer player, Vec3 sourcePos, float energyGain) {
+        if (!isClawAbsorbing(player)) {
+            return false;
+        }
+
+        Vec3 look = player.getLookAngle().normalize();
+        if (sourcePos != null) {
+            Vec3 toSource = sourcePos.subtract(player.getEyePosition());
+            if (toSource.lengthSqr() > 1.0E-4) {
+                // Generous forward hemisphere check so front claws catch lasers reliably
+                if (look.dot(toSource.normalize()) < -0.20) {
+                    return false;
+                }
+            }
+        }
+
+        addExtraEnergy(player, energyGain);
+
+        ServerLevel level = player.serverLevel();
+        Vec3 catchPos = player.getEyePosition().add(look.scale(1.15)).subtract(0.0, 0.12, 0.0);
+
+        int lastSound = player.getPersistentData().getInt("astrotech_last_absorb_sound");
+        if (player.tickCount - lastSound >= 3) {
+            player.getPersistentData().putInt("astrotech_last_absorb_sound", player.tickCount);
+            level.playSound(null, catchPos.x, catchPos.y, catchPos.z,
+                    SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 0.90F, 1.85F);
+            level.playSound(null, catchPos.x, catchPos.y, catchPos.z,
+                    SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.80F, 1.45F);
+        }
+
+        ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                ? ModParticles.ASTRO_SPARK.get()
+                : ParticleTypes.FLAME;
+        level.sendParticles(spark, catchPos.x, catchPos.y, catchPos.z, 10, 0.25, 0.25, 0.25, 0.12);
+        level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, catchPos.x, catchPos.y, catchPos.z, 6, 0.22, 0.22, 0.22, 0.06);
+
+        return true;
+    }
+
+    /**
+     * Fires the 3.5-second Charged Detainer Plasma Laser Beam along the player's look direction.
+     */
+    public static void fireChargedDetainerLaser(ServerPlayer player) {
+        if (!isWearingSuit(player)) return;
+
+        ServerLevel level = player.serverLevel();
+        Vec3 look = player.getLookAngle().normalize();
+        Vec3 start = player.getEyePosition().add(look.scale(1.15)).subtract(0.0, 0.14, 0.0);
+        double range = 52.0;
+        Vec3 rayEnd = start.add(look.scale(range));
+
+        BlockHitResult blockHit = level.clip(new ClipContext(
+                start, rayEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
+        ));
+        Vec3 actualEnd = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : rayEnd;
+
+        AABB searchBox = new AABB(start, actualEnd).inflate(1.5);
+        List<LivingEntity> candidates = level.getEntitiesOfClass(
+                LivingEntity.class,
+                searchBox,
+                e -> e != player && e.isAlive() && !e.isSpectator() && e != player.getVehicle() && !e.isAlliedTo(player)
+        );
+
+        for (LivingEntity target : candidates) {
+            AABB expanded = target.getBoundingBox().inflate(0.85);
+            Optional<Vec3> hitPt = expanded.clip(start, actualEnd);
+            if (hitPt.isPresent()) {
+                target.invulnerableTime = 0;
+                target.hurt(player.damageSources().indirectMagic(player, player), CLAW_LASER_DAMAGE);
+                target.invulnerableTime = 0;
+
+                target.setDeltaMovement(look.scale(1.65).add(0.0, 0.45, 0.0));
+                target.hurtMarked = true;
+
+                Vec3 hitLoc = hitPt.get();
+                level.sendParticles(ParticleTypes.EXPLOSION, hitLoc.x, hitLoc.y, hitLoc.z, 2, 0.3, 0.3, 0.3, 0.02);
+            }
+        }
+
+        // Consume Extra Energy first (or CORE energy if Extra Energy is empty)
+        consumeCoreEnergy(player, CLAW_LASER_ENERGY_COST, true);
+
+        level.playSound(null, start.x, start.y, start.z,
+                SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.85F, 0.85F);
+        level.playSound(null, start.x, start.y, start.z,
+                SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.35F, 1.15F);
+        level.playSound(null, actualEnd.x, actualEnd.y, actualEnd.z,
+                SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.25F, 0.95F);
+
+        ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                ? ModParticles.ASTRO_SPARK.get()
+                : ParticleTypes.FLAME;
+        level.sendParticles(spark, actualEnd.x, actualEnd.y, actualEnd.z, 32, 0.75, 0.75, 0.75, 0.28);
+        level.sendParticles(ParticleTypes.FLAME, actualEnd.x, actualEnd.y, actualEnd.z, 22, 0.65, 0.65, 0.65, 0.18);
+        level.sendParticles(ParticleTypes.EXPLOSION, actualEnd.x, actualEnd.y, actualEnd.z, 3, 0.45, 0.45, 0.45, 0.02);
+
+        if (ModNetwork.CHANNEL != null) {
+            ModNetwork.CHANNEL.send(
+                    PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                    new DetainerBeamPacket(start.x, start.y, start.z, actualEnd.x, actualEnd.y, actualEnd.z, 22)
+            );
+            ModNetwork.CHANNEL.send(
+                    PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                    new WarpShockwavePacket(actualEnd.x, actualEnd.y, actualEnd.z, 4.2F, 10, true)
+            );
         }
     }
 
@@ -151,9 +311,7 @@ public class AstroFlightHandler {
     }
 
     /**
-     * Frontal Core Vulnerability:
-     * Because the reactor core is exposed on the chest, taking frontal hits drains core energy
-     * and can force an immediate Core Overheat!
+     * Frontal Core Vulnerability (blocked if Detainer Claws are absorbing in front!).
      */
     @SubscribeEvent
     public static void onPlayerHurt(LivingHurtEvent event) {
@@ -171,6 +329,15 @@ public class AstroFlightHandler {
                 sourcePos = attacker.position().add(0.0, attacker.getBbHeight() * 0.5, 0.0);
             }
         }
+
+        // If Right-Click Detainer Claw Absorption is active and attack is from the front, absorb it!
+        if (isClawAbsorbing(player) && (source.isIndirect() || source.getDirectEntity() instanceof Projectile)) {
+            if (tryAbsorbIncomingLaser(player, sourcePos, 14.0F)) {
+                event.setCanceled(true);
+                return;
+            }
+        }
+
         if (sourcePos == null) return;
 
         Vec3 toAttacker = sourcePos.subtract(player.position());
@@ -252,6 +419,11 @@ public class AstroFlightHandler {
             }
 
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
+                // Active frontal projectile/laser absorption sweep when Right-Click claws are deployed
+                if (isClawAbsorbing(serverPlayer)) {
+                    sweepFrontClawAbsorption(serverLevel, serverPlayer);
+                }
+
                 updateServerCoreEnergyAndOverheat(serverLevel, serverPlayer, accelMode);
 
                 boolean activeBoostAfterTick = !isCoreOverheated(serverPlayer) && serverPlayer.getPersistentData().getBoolean("astrotech_boost");
@@ -278,10 +450,33 @@ public class AstroFlightHandler {
                 player.getPersistentData().putBoolean("astrotech_had_boost_airborne", false);
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
+                player.getPersistentData().putBoolean("astrotech_claw_aim", false);
+                player.getPersistentData().putBoolean("astrotech_claw_charging", false);
+                player.getPersistentData().putInt("astrotech_claw_charge_ticks", 0);
+                player.getPersistentData().putBoolean("astrotech_claw_absorbing", false);
                 DETAINER_RAM_COOLDOWNS.remove(player.getUUID());
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
                 }
+            }
+        }
+    }
+
+    private static void sweepFrontClawAbsorption(ServerLevel level, ServerPlayer player) {
+        Vec3 look = player.getLookAngle().normalize();
+        Vec3 frontCenter = player.getEyePosition().add(look.scale(1.4));
+        AABB catchBox = new AABB(frontCenter, frontCenter).inflate(2.2);
+
+        List<Projectile> projectiles = level.getEntitiesOfClass(
+                Projectile.class,
+                catchBox,
+                p -> p.isAlive() && p.getOwner() != player
+        );
+
+        for (Projectile proj : projectiles) {
+            float gain = (proj instanceof AstroLaserEntity) ? 22.0F : 12.0F;
+            if (tryAbsorbIncomingLaser(player, proj.position(), gain)) {
+                proj.discard();
             }
         }
     }
@@ -311,7 +506,6 @@ public class AstroFlightHandler {
             }
 
             if (overheatTicks == 0) {
-                // 7.5s cooling finished -> reboot core at 25% power
                 data.putFloat("astrotech_core_energy", 25.0F);
                 Vec3 corePos = getExactCoreCenter(player, 1.0F);
                 level.playSound(null, corePos.x, corePos.y, corePos.z,
@@ -334,14 +528,22 @@ public class AstroFlightHandler {
 
         if (accelMode) {
             float drain = (isFlying && isMoving) ? DRAIN_WARP_MOVING_PER_TICK : DRAIN_WARP_HOVER_PER_TICK;
-            float next = Math.max(0.0F, energy - drain);
-            data.putFloat("astrotech_core_energy", next);
-            if (next <= 0.05F) {
-                triggerCoreOverheat(player);
-                return;
+            // Drain Extra Energy first if available before touching CORE energy
+            float extra = getExtraEnergy(player);
+            if (extra > 0.0F) {
+                float used = Math.min(extra, drain);
+                data.putFloat("astrotech_extra_energy", extra - used);
+                drain -= used;
+            }
+            if (drain > 0.0F) {
+                float next = Math.max(0.0F, energy - drain);
+                data.putFloat("astrotech_core_energy", next);
+                if (next <= 0.05F) {
+                    triggerCoreOverheat(player);
+                    return;
+                }
             }
         } else {
-            // Self-generating reactor recharges continuously when Alt Acceleration Mode is OFF
             if (energy < CORE_MAX_ENERGY) {
                 float next = Math.min(CORE_MAX_ENERGY, energy + CORE_RECHARGE_PER_TICK);
                 data.putFloat("astrotech_core_energy", next);
@@ -482,12 +684,6 @@ public class AstroFlightHandler {
         }
     }
 
-
-    /**
-     * Terrain Breakthrough (Alt + Ctrl Overdrive):
-     * Shatters breakable terrain and structure blocks along the flight path without losing momentum.
-     * Normal Alt flight (without Ctrl) does not break blocks so builds stay protected.
-     */
     private static void handleTerrainBreakthrough(ServerLevel level, ServerPlayer player, Vec3 velocity) {
         if (isCoreOverheated(player)) return;
 
@@ -540,7 +736,6 @@ public class AstroFlightHandler {
         }
 
         if (brokenCount > 0) {
-            // Preserve full overdrive flight velocity through shattered terrain
             double keepSpeed = Math.max(velocity.length(), WARP_ACCEL_SPEED);
             player.setDeltaMovement(dir.scale(keepSpeed));
             player.hurtMarked = true;

@@ -1,6 +1,8 @@
 package com.astrotech.entity;
 
+import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.init.ModEntities;
+import net.minecraft.server.level.ServerPlayer;
 import com.astrotech.init.ModParticles;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -119,6 +121,11 @@ public class AstroLaserEntity extends Projectile {
 
         Entity target = result.getEntity();
         if (IAstroUnit.isAstroUnit(target)) {
+            this.discard();
+            return;
+        }
+        if (target instanceof ServerPlayer serverPlayer
+                && AstroFlightHandler.tryAbsorbIncomingLaser(serverPlayer, this.position(), 22.0F)) {
             this.discard();
             return;
         }

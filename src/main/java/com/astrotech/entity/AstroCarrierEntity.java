@@ -1,5 +1,6 @@
 package com.astrotech.entity;
 
+import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.init.ModEntities;
 import com.astrotech.init.ModParticles;
 import com.astrotech.network.ModNetwork;
@@ -606,6 +607,10 @@ public class AstroCarrierEntity extends Monster implements GeoEntity, IAstroUnit
                 );
 
                 for (LivingEntity victim : victims) {
+                    if (victim instanceof ServerPlayer sp
+                            && AstroFlightHandler.tryAbsorbIncomingLaser(sp, origin, 14.0F)) {
+                        continue;
+                    }
                     victim.invulnerableTime = 0;
                     victim.hurt(this.carrier.damageSources().mobAttack(this.carrier), TRI_LASER_TICK_DAMAGE);
                     victim.invulnerableTime = 0;

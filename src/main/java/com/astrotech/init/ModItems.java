@@ -5,6 +5,7 @@ import com.astrotech.item.AstroArmorMaterial;
 import com.astrotech.item.AstroSuitItem;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.Item;
+import net.minecraftforge.common.ForgeSpawnEggItem;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
@@ -15,4 +16,7 @@ public class ModItems {
 
     public static final RegistryObject<Item> ASTRO_CHESTPLATE = ITEMS.register("astro_chestplate",
             () -> new AstroSuitItem(AstroArmorMaterial.ASTRO, ArmorItem.Type.CHESTPLATE, new Item.Properties().stacksTo(1)));
+
+    public static final RegistryObject<Item> ASTRO_TOILET_SPAWN_EGG = ITEMS.register("astro_toilet_spawn_egg",
+            () -> new ForgeSpawnEggItem(ModEntities.ASTRO_TOILET, 0x262B36, 0xFF6D00, new Item.Properties()));
 }

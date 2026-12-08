@@ -1,4 +1,7 @@
 {
   "item.astrotech.astro_chestplate": "아스트로 반중력 코어 슈트",
+  "item.astrotech.astro_toilet_spawn_egg": "아스트로 토일렛 생성 알",
+  "entity.astrotech.astro_toilet": "아스트로 토일렛",
+  "entity.astrotech.astro_laser": "아스트로 레이저",
   "itemGroup.astrotech": "아스트로 테크"
 }

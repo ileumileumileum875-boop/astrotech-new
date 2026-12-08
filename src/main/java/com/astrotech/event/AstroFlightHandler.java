@@ -18,6 +18,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
@@ -39,9 +41,6 @@ public class AstroFlightHandler {
     public static final double WARP_ACCEL_SPEED = 3.45;
     public static final double WARP_CTRL_OVERDRIVE_SPEED = 4.65;
 
-    public static final double LOCK_ON_RANGE = 64.0;
-    public static final double LOCK_ON_MAX_DIST = 72.0;
-
     public static final double WARP_LANDING_MIN_DROP_BLOCKS = 15.0;
     public static final double WARP_SHOCKWAVE_RADIUS = 7.5;
     public static final float WARP_SHOCKWAVE_DAMAGE = 28.0F;
@@ -59,6 +58,8 @@ public class AstroFlightHandler {
     public static final float COST_JET_BURST = 22.0F;
     public static final float COST_WARP_RAM_PER_HIT = 6.0F;
     public static final float COST_LANDING_SHOCKWAVE = 18.0F;
+    public static final float COST_TERRAIN_BREAK_PER_BLOCK = 0.25F;
+    public static final float MAX_TERRAIN_BREAK_HARDNESS = 12.0F;
 
     private static final Map<UUID, Map<UUID, Long>> DETAINER_RAM_COOLDOWNS = new HashMap<>();
 
@@ -103,7 +104,6 @@ public class AstroFlightHandler {
         data.putInt("astrotech_core_overheat", CORE_OVERHEAT_DURATION_TICKS);
         data.putBoolean("astrotech_boost", false);
         data.putInt("astrotech_jet_launch_ticks", 0);
-        data.putInt("astrotech_locked_target", -1);
 
         ServerLevel level = player.serverLevel();
         Vec3 corePos = getExactCoreCenter(player, 1.0F);
@@ -148,17 +148,6 @@ public class AstroFlightHandler {
         Vec3 forward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
         double yOffset = player.isCrouching() ? 0.98 : 1.175;
         return new Vec3(px, py + yOffset, pz).add(forward.scale(0.259));
-    }
-
-    public static Vec3 getExactHeadHaloCenter(Player player, float partialTicks) {
-        double px = Mth.lerp(partialTicks, player.xo, player.getX());
-        double py = Mth.lerp(partialTicks, player.yo, player.getY());
-        double pz = Mth.lerp(partialTicks, player.zo, player.getZ());
-        float headYaw = Mth.rotLerp(partialTicks, player.yHeadRotO, player.yHeadRot);
-        float headYawRad = headYaw * Mth.DEG_TO_RAD;
-        Vec3 forward = new Vec3(-Mth.sin(headYawRad), 0.0, Mth.cos(headYawRad)).normalize();
-        double yOffset = player.isCrouching() ? 1.84 : 2.14;
-        return new Vec3(px, py + yOffset, pz).subtract(forward.scale(0.10));
     }
 
     /**
@@ -249,9 +238,6 @@ public class AstroFlightHandler {
             boolean accelMode = !overheated && player.getPersistentData().getBoolean("astrotech_boost");
             boolean ctrlSprint = player.getPersistentData().getBoolean("astrotech_ctrl");
 
-            if (overheated || !accelMode) {
-                player.getPersistentData().putInt("astrotech_locked_target", -1);
-            }
             if (overheated) {
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
@@ -272,7 +258,10 @@ public class AstroFlightHandler {
                 if (activeBoostAfterTick && ctrlSprint && serverPlayer.getAbilities().flying) {
                     Vec3 vel = serverPlayer.getDeltaMovement();
                     if (vel.length() >= 1.45) {
-                        handleDetainerWarpRam(serverLevel, serverPlayer, vel);
+                        handleTerrainBreakthrough(serverLevel, serverPlayer, vel);
+                        if (!isCoreOverheated(serverPlayer)) {
+                            handleDetainerWarpRam(serverLevel, serverPlayer, vel);
+                        }
                     }
                 }
                 checkLandingShockwave(serverLevel, serverPlayer, activeBoostAfterTick);
@@ -289,7 +278,6 @@ public class AstroFlightHandler {
                 player.getPersistentData().putBoolean("astrotech_had_boost_airborne", false);
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
-                player.getPersistentData().putInt("astrotech_locked_target", -1);
                 DETAINER_RAM_COOLDOWNS.remove(player.getUUID());
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
@@ -311,7 +299,6 @@ public class AstroFlightHandler {
             data.putInt("astrotech_core_overheat", overheatTicks);
             data.putFloat("astrotech_core_energy", 0.0F);
             data.putBoolean("astrotech_boost", false);
-            data.putInt("astrotech_locked_target", -1);
 
             if (player.tickCount % 2 == 0) {
                 Vec3 corePos = getExactCoreCenter(player, 1.0F);
@@ -324,6 +311,7 @@ public class AstroFlightHandler {
             }
 
             if (overheatTicks == 0) {
+                // 7.5s cooling finished -> reboot core at 25% power
                 data.putFloat("astrotech_core_energy", 25.0F);
                 Vec3 corePos = getExactCoreCenter(player, 1.0F);
                 level.playSound(null, corePos.x, corePos.y, corePos.z,
@@ -353,6 +341,7 @@ public class AstroFlightHandler {
                 return;
             }
         } else {
+            // Self-generating reactor recharges continuously when Alt Acceleration Mode is OFF
             if (energy < CORE_MAX_ENERGY) {
                 float next = Math.min(CORE_MAX_ENERGY, energy + CORE_RECHARGE_PER_TICK);
                 data.putFloat("astrotech_core_energy", next);
@@ -473,27 +462,6 @@ public class AstroFlightHandler {
             moveDir = wishDir;
         }
 
-        // Homing lock-on guidance during Alt Warp Acceleration when moving toward the locked target
-        int lockedId = data.getInt("astrotech_locked_target");
-        if (accelMode && lockedId >= 0 && moveDir.lengthSqr() > 1.0E-4) {
-            Entity locked = player.level().getEntity(lockedId);
-            if (locked instanceof LivingEntity living && living.isAlive()
-                    && living.distanceToSqr(player) <= LOCK_ON_MAX_DIST * LOCK_ON_MAX_DIST) {
-                Vec3 targetCenter = living.position().add(0.0, living.getBbHeight() * 0.5, 0.0);
-                Vec3 toTarget = targetCenter.subtract(player.position().add(0.0, 0.9, 0.0));
-                if (toTarget.lengthSqr() > 0.25) {
-                    Vec3 normTarget = toTarget.normalize();
-                    // Guide toward locked target if player isn't deliberately flying backward away from it
-                    if (moveDir.dot(normTarget) > 0.15) {
-                        double blend = (ctrlSprint || autoJetPropel) ? 0.58 : 0.32;
-                        moveDir = moveDir.lerp(normTarget, blend).normalize();
-                    }
-                }
-            } else {
-                data.putInt("astrotech_locked_target", -1);
-            }
-        }
-
         if (moveDir.lengthSqr() > 1.0E-4) {
             moveDir = moveDir.normalize();
 
@@ -511,6 +479,83 @@ public class AstroFlightHandler {
                 player.hurtMarked = true;
             }
             data.putBoolean("astrotech_was_moving", true);
+        }
+    }
+
+
+    /**
+     * Terrain Breakthrough (Alt + Ctrl Overdrive):
+     * Shatters breakable terrain and structure blocks along the flight path without losing momentum.
+     * Normal Alt flight (without Ctrl) does not break blocks so builds stay protected.
+     */
+    private static void handleTerrainBreakthrough(ServerLevel level, ServerPlayer player, Vec3 velocity) {
+        if (isCoreOverheated(player)) return;
+
+        Vec3 dir = velocity.normalize();
+        double reach = Math.min(3.2, Math.max(1.6, velocity.length() * 0.85));
+        AABB breakBox = player.getBoundingBox().expandTowards(dir.scale(reach)).inflate(0.75, 0.45, 0.75);
+
+        int minX = Mth.floor(breakBox.minX);
+        int minY = Math.max(level.getMinBuildHeight(), Mth.floor(breakBox.minY));
+        int minZ = Mth.floor(breakBox.minZ);
+        int maxX = Mth.floor(breakBox.maxX);
+        int maxY = Math.min(level.getMaxBuildHeight() - 1, Mth.floor(breakBox.maxY));
+        int maxZ = Mth.floor(breakBox.maxZ);
+
+        int brokenCount = 0;
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    cursor.set(x, y, z);
+                    BlockState state = level.getBlockState(cursor);
+                    if (state.isAir() || !state.getFluidState().isEmpty()) {
+                        continue;
+                    }
+                    float hardness = state.getDestroySpeed(level, cursor);
+                    if (hardness < 0.0F || hardness > MAX_TERRAIN_BREAK_HARDNESS) {
+                        continue;
+                    }
+                    if (!level.mayInteract(player, cursor)) {
+                        continue;
+                    }
+
+                    BlockPos immutablePos = cursor.immutable();
+                    if (level.destroyBlock(immutablePos, true, player)) {
+                        brokenCount++;
+                        if (brokenCount <= 6) {
+                            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                                    ? ModParticles.ASTRO_SPARK.get()
+                                    : ParticleTypes.FLAME;
+                            level.sendParticles(spark,
+                                    immutablePos.getX() + 0.5,
+                                    immutablePos.getY() + 0.5,
+                                    immutablePos.getZ() + 0.5,
+                                    4, 0.35, 0.35, 0.35, 0.14);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (brokenCount > 0) {
+            // Preserve full overdrive flight velocity through shattered terrain
+            double keepSpeed = Math.max(velocity.length(), WARP_ACCEL_SPEED);
+            player.setDeltaMovement(dir.scale(keepSpeed));
+            player.hurtMarked = true;
+
+            int lastBreakSound = player.getPersistentData().getInt("astrotech_last_break_sound");
+            if (player.tickCount - lastBreakSound >= 4) {
+                player.getPersistentData().putInt("astrotech_last_break_sound", player.tickCount);
+                level.playSound(null, player.getX(), player.getY() + 0.8, player.getZ(),
+                        SoundEvents.ZOMBIE_ATTACK_IRON_DOOR, SoundSource.PLAYERS, 0.85F, 0.72F);
+                level.playSound(null, player.getX(), player.getY() + 0.8, player.getZ(),
+                        SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.45F, 1.45F);
+            }
+
+            float drain = Math.min(2.0F, brokenCount * COST_TERRAIN_BREAK_PER_BLOCK);
+            consumeCoreEnergy(player, drain, false);
         }
     }
 

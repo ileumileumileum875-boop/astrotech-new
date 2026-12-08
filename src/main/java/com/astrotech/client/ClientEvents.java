@@ -2,6 +2,7 @@ package com.astrotech.client;
 
 import com.astrotech.AstroTechMod;
 import com.astrotech.event.AstroFlightHandler;
+import com.astrotech.init.ModEntities;
 import com.astrotech.init.ModParticles;
 import com.astrotech.network.BoostStatePacket;
 import com.astrotech.network.ModNetwork;
@@ -15,13 +16,11 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ComputeFovModifierEvent;
+import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RegisterParticleProvidersEvent;
 import net.minecraftforge.client.event.RenderPlayerEvent;
 import net.minecraftforge.client.event.ViewportEvent;
@@ -30,12 +29,16 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.lwjgl.glfw.GLFW;
 
-import java.util.List;
-
 public class ClientEvents {
 
     @Mod.EventBusSubscriber(modid = AstroTechMod.MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
     public static class ModBusEvents {
+        @SubscribeEvent
+        public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
+            event.registerEntityRenderer(ModEntities.ASTRO_TOILET.get(), AstroToiletRenderer::new);
+            event.registerEntityRenderer(ModEntities.ASTRO_LASER.get(), AstroLaserRenderer::new);
+        }
+
         @SubscribeEvent
         public static void registerParticles(RegisterParticleProvidersEvent event) {
             if (ModParticles.ASTRO_SPARK.isPresent()) {
@@ -63,10 +66,6 @@ public class ClientEvents {
         private static boolean lastSyncedCtrlState = false;
         private static boolean lastSyncedHasWish = false;
         private static Vec3 lastSyncedWishDir = Vec3.ZERO;
-        private static int lastSyncedLockedTargetId = -1;
-
-        private static int lockedTargetId = -1;
-        private static int lockOnAgeTicks = 0;
 
         private static float clientCoreEnergy = AstroFlightHandler.CORE_MAX_ENERGY;
         private static int clientOverheatTicks = 0;
@@ -98,75 +97,15 @@ public class ClientEvents {
             return clientHitAlertTicks > 0;
         }
 
-        public static int getLockOnAgeTicks() {
-            return lockOnAgeTicks;
-        }
-
-        public static LivingEntity getLockedTargetEntity() {
-            if (lockedTargetId < 0 || !accelMode || clientOverheatTicks > 0) {
-                return null;
-            }
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.level == null || mc.player == null) {
-                return null;
-            }
-            Entity entity = mc.level.getEntity(lockedTargetId);
-            if (entity instanceof LivingEntity living && living.isAlive() && !living.isSpectator()
-                    && living.distanceToSqr(mc.player) <= AstroFlightHandler.LOCK_ON_MAX_DIST * AstroFlightHandler.LOCK_ON_MAX_DIST) {
-                return living;
-            }
-            return null;
-        }
-
-        private static LivingEntity findBestLockOnTarget(ClientLevel level, Player player) {
-            Vec3 eyePos = player.getEyePosition();
-            Vec3 lookDir = player.getLookAngle().normalize();
-            double range = AstroFlightHandler.LOCK_ON_RANGE;
-
-            AABB searchBox = player.getBoundingBox().inflate(range);
-            List<LivingEntity> candidates = level.getEntitiesOfClass(
-                    LivingEntity.class,
-                    searchBox,
-                    e -> e != player && e.isAlive() && !e.isSpectator()
-                            && e != player.getVehicle() && !e.isAlliedTo(player)
-            );
-
-            LivingEntity best = null;
-            double bestScore = -1.0E9;
-
-            for (LivingEntity cand : candidates) {
-                Vec3 candCenter = cand.position().add(0.0, cand.getBbHeight() * 0.5, 0.0);
-                Vec3 toCand = candCenter.subtract(eyePos);
-                double dist = toCand.length();
-                if (dist < 0.5 || dist > range) {
-                    continue;
-                }
-                double dot = lookDir.dot(toCand.scale(1.0 / dist));
-                // Generous forward lock-on cone (~45 deg half-angle)
-                if (dot < 0.70) {
-                    continue;
-                }
-                double score = dot * 3.0 - (dist / range) * 0.65;
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = cand;
-                }
-            }
-            return best;
-        }
-
         private static void enterLocalOverheat(Player player) {
             clientCoreEnergy = 0.0F;
             clientOverheatTicks = AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS;
             userWantsBoost = false;
             accelMode = false;
-            lockedTargetId = -1;
-            lockOnAgeTicks = 0;
             if (player != null) {
                 localOverheatStartTick = player.tickCount;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
-                player.getPersistentData().putInt("astrotech_locked_target", -1);
             }
         }
 
@@ -176,6 +115,7 @@ public class ClientEvents {
 
             clientHitAlertTicks = Math.max(0, hitAlertTicks);
 
+            // Ignore stale non-overheat packets that were already in flight right when client entered overheat
             if (overheatTicks <= 0 && !forceDisableBoost && clientOverheatTicks > 0
                     && player != null && (player.tickCount - localOverheatStartTick) < 10) {
                 return;
@@ -202,12 +142,9 @@ public class ClientEvents {
                 userWantsBoost = false;
                 accelMode = false;
                 lastSyncedBoostIntent = false;
-                lockedTargetId = -1;
-                lockOnAgeTicks = 0;
                 if (player != null) {
                     player.getPersistentData().putBoolean("astrotech_boost", false);
                     player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
-                    player.getPersistentData().putInt("astrotech_locked_target", -1);
                 }
             }
         }
@@ -373,8 +310,6 @@ public class ClientEvents {
             if (player == null || level == null) {
                 prevWheelCenter = null;
                 prevCtrlPressed = false;
-                lockedTargetId = -1;
-                lockOnAgeTicks = 0;
                 return;
             }
 
@@ -388,12 +323,9 @@ public class ClientEvents {
                 currentBodyLean = 0.0F;
                 currentBodyBank = 0.0F;
                 clientHitAlertTicks = 0;
-                lockedTargetId = -1;
-                lockOnAgeTicks = 0;
                 player.getPersistentData().putBoolean("astrotech_boost", false);
                 player.getPersistentData().putBoolean("astrotech_ctrl", false);
                 player.getPersistentData().putBoolean("astrotech_has_wish", false);
-                player.getPersistentData().putInt("astrotech_locked_target", -1);
                 return;
             }
 
@@ -407,8 +339,6 @@ public class ClientEvents {
                 clientCoreEnergy = 0.0F;
                 userWantsBoost = false;
                 accelMode = false;
-                lockedTargetId = -1;
-                lockOnAgeTicks = 0;
             } else if (clientCoreEnergy <= 0.05F) {
                 enterLocalOverheat(player);
             } else if (accelMode) {
@@ -450,34 +380,17 @@ public class ClientEvents {
                 if (clientOverheatTicks > 0) {
                     userWantsBoost = false;
                     accelMode = false;
-                    lockedTargetId = -1;
-                    lockOnAgeTicks = 0;
                     player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.65F);
                 } else if (!userWantsBoost && clientCoreEnergy < 5.0F) {
                     userWantsBoost = false;
                     accelMode = false;
-                    lockedTargetId = -1;
-                    lockOnAgeTicks = 0;
                     player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.75F);
                 } else {
                     userWantsBoost = !userWantsBoost;
                     accelMode = userWantsBoost;
                     if (userWantsBoost) {
                         player.playSound(SoundEvents.BEACON_ACTIVATE, 0.75F, 1.65F);
-                        // Acquire Target Lock-On when pressing Alt!
-                        LivingEntity target = findBestLockOnTarget(level, player);
-                        if (target != null) {
-                            lockedTargetId = target.getId();
-                            lockOnAgeTicks = 0;
-                            player.playSound(SoundEvents.EXPERIENCE_ORB_PICKUP, 0.90F, 1.65F);
-                            player.playSound(SoundEvents.NOTE_BLOCK_CHIME.value(), 0.95F, 1.85F);
-                        } else {
-                            lockedTargetId = -1;
-                            lockOnAgeTicks = 0;
-                        }
                     } else {
-                        lockedTargetId = -1;
-                        lockOnAgeTicks = 0;
                         player.playSound(SoundEvents.BEACON_DEACTIVATE, 0.75F, 1.20F);
                     }
                 }
@@ -485,31 +398,13 @@ public class ClientEvents {
 
             if (clientOverheatTicks > 0 || clientCoreEnergy <= 0.05F) {
                 accelMode = false;
-                lockedTargetId = -1;
-                lockOnAgeTicks = 0;
             } else {
                 accelMode = userWantsBoost;
-            }
-
-            // Validate active locked target each tick
-            if (accelMode && lockedTargetId >= 0) {
-                Entity lockedEntity = level.getEntity(lockedTargetId);
-                if (lockedEntity instanceof LivingEntity living && living.isAlive() && !living.isSpectator()
-                        && living.distanceToSqr(player) <= AstroFlightHandler.LOCK_ON_MAX_DIST * AstroFlightHandler.LOCK_ON_MAX_DIST) {
-                    lockOnAgeTicks++;
-                } else {
-                    lockedTargetId = -1;
-                    lockOnAgeTicks = 0;
-                }
-            } else {
-                lockedTargetId = -1;
-                lockOnAgeTicks = 0;
             }
 
             pData.putBoolean("astrotech_boost", accelMode);
             pData.putBoolean("astrotech_up", spaceDown);
             pData.putBoolean("astrotech_ctrl", ctrlCurrentlyDown);
-            pData.putInt("astrotech_locked_target", lockedTargetId);
 
             Vec3 wishDir = AstroFlightHandler.computeLocalWishDirection(player);
             boolean hasWish = wishDir.lengthSqr() > 1.0E-4;
@@ -539,22 +434,7 @@ public class ClientEvents {
             prevCtrlPressed = ctrlCurrentlyDown;
 
             if (triggerJetBurstNow) {
-                Vec3 launchDir = null;
-                LivingEntity lockedLiving = getLockedTargetEntity();
-                if (lockedLiving != null) {
-                    Vec3 targetCenter = lockedLiving.position().add(0.0, lockedLiving.getBbHeight() * 0.5, 0.0);
-                    Vec3 toTarget = targetCenter.subtract(player.getEyePosition());
-                    if (toTarget.lengthSqr() > 1.0E-4) {
-                        Vec3 normTarget = toTarget.normalize();
-                        if (!hasWish || wishDir.dot(normTarget) > 0.15) {
-                            launchDir = normTarget;
-                        }
-                    }
-                }
-                if (launchDir == null) {
-                    launchDir = hasWish ? wishDir : player.getLookAngle().normalize();
-                }
-
+                Vec3 launchDir = hasWish ? wishDir : player.getLookAngle().normalize();
                 pData.putInt("astrotech_jet_launch_ticks", 10);
                 pData.putDouble("astrotech_cur_speed", AstroFlightHandler.WARP_CTRL_OVERDRIVE_SPEED);
                 pData.putDouble("astrotech_jet_dir_x", launchDir.x);
@@ -565,16 +445,14 @@ public class ClientEvents {
 
             boolean wishChanged = (hasWish != lastSyncedHasWish)
                     || (hasWish && wishDir.distanceToSqr(lastSyncedWishDir) > 0.005);
-            boolean lockChanged = (lockedTargetId != lastSyncedLockedTargetId);
 
-            if (triggerJetBurstNow || userWantsBoost != lastSyncedBoostIntent
-                    || ctrlCurrentlyDown != lastSyncedCtrlState || wishChanged || lockChanged) {
+            // Sync `userWantsBoost` (NOT local-depletion-zeroed `accelMode`) so the server also drains to 0% and triggers Overheat!
+            if (triggerJetBurstNow || userWantsBoost != lastSyncedBoostIntent || ctrlCurrentlyDown != lastSyncedCtrlState || wishChanged) {
                 if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
                     lastSyncedBoostIntent = userWantsBoost;
                     lastSyncedCtrlState = ctrlCurrentlyDown;
                     lastSyncedHasWish = hasWish;
                     lastSyncedWishDir = wishDir;
-                    lastSyncedLockedTargetId = lockedTargetId;
                     try {
                         ModNetwork.CHANNEL.sendToServer(new BoostStatePacket(
                                 userWantsBoost,
@@ -583,8 +461,7 @@ public class ClientEvents {
                                 hasWish,
                                 (float) wishDir.x,
                                 (float) wishDir.y,
-                                (float) wishDir.z,
-                                lockedTargetId
+                                (float) wishDir.z
                         ));
                     } catch (Throwable ignored) {
                     }

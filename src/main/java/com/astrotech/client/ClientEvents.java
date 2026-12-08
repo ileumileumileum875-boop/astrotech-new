@@ -75,7 +75,7 @@ public class ClientEvents {
         private static boolean prevRPressed = false;
         private static int leftHoldTicks = 0;
         private static int clawChargeTicks = 0;
-        private static int clawFiringActive = false;
+        private static boolean clawFiringActive = false;
         private static boolean clawAbsorbing = false;
         private static boolean lastSyncedClawAim = false;
         private static boolean lastSyncedClawCharging = false;

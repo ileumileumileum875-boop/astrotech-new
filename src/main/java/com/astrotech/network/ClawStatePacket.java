@@ -11,23 +11,23 @@ public class ClawStatePacket {
     private final boolean aimMode;
     private final boolean charging;
     private final int chargeTicks;
+    private final boolean firingBeam;
     private final boolean absorbing;
-    private final boolean fireLaserNow;
 
-    public ClawStatePacket(boolean aimMode, boolean charging, int chargeTicks, boolean absorbing, boolean fireLaserNow) {
+    public ClawStatePacket(boolean aimMode, boolean charging, int chargeTicks, boolean firingBeam, boolean absorbing) {
         this.aimMode = aimMode;
         this.charging = charging;
         this.chargeTicks = chargeTicks;
+        this.firingBeam = firingBeam;
         this.absorbing = absorbing;
-        this.fireLaserNow = fireLaserNow;
     }
 
     public static void encode(ClawStatePacket msg, FriendlyByteBuf buf) {
         buf.writeBoolean(msg.aimMode);
         buf.writeBoolean(msg.charging);
         buf.writeInt(msg.chargeTicks);
+        buf.writeBoolean(msg.firingBeam);
         buf.writeBoolean(msg.absorbing);
-        buf.writeBoolean(msg.fireLaserNow);
     }
 
     public static ClawStatePacket decode(FriendlyByteBuf buf) {
@@ -45,14 +45,13 @@ public class ClawStatePacket {
             ServerPlayer player = ctx.get().getSender();
             if (player != null && AstroFlightHandler.isWearingSuit(player)) {
                 var data = player.getPersistentData();
-                data.putBoolean("astrotech_claw_aim", msg.aimMode);
-                data.putBoolean("astrotech_claw_charging", msg.charging);
-                data.putInt("astrotech_claw_charge_ticks", Math.max(0, msg.chargeTicks));
-                data.putBoolean("astrotech_claw_absorbing", msg.absorbing);
-
-                if (msg.fireLaserNow) {
-                    AstroFlightHandler.fireChargedDetainerLaser(player);
-                }
+                // R switch MUST be ON for charging, continuous beam firing, or absorption to work!
+                boolean activeSwitch = msg.aimMode;
+                data.putBoolean("astrotech_claw_aim", activeSwitch);
+                data.putBoolean("astrotech_claw_charging", activeSwitch && msg.charging);
+                data.putInt("astrotech_claw_charge_ticks", activeSwitch ? Math.max(0, msg.chargeTicks) : 0);
+                data.putBoolean("astrotech_claw_firing", activeSwitch && msg.firingBeam);
+                data.putBoolean("astrotech_claw_absorbing", activeSwitch && msg.absorbing);
             }
         });
         ctx.get().setPacketHandled(true);

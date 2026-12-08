@@ -8,7 +8,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
@@ -17,43 +21,50 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
 
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
-import java.util.List;
+import java.util.Map;
 
 @Mod.EventBusSubscriber(modid = AstroTechMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public class DetainerArmAndLaserRenderer {
 
-    private static class FiredBeamInstance {
-        final Vec3 start;
-        final Vec3 end;
-        final int maxAge;
-        int age = 0;
+    private static class ContinuousBeamState {
+        Vec3 start;
+        Vec3 end;
+        int ttlTicks;
 
-        FiredBeamInstance(Vec3 start, Vec3 end, int maxAge) {
+        ContinuousBeamState(Vec3 start, Vec3 end, int ttlTicks) {
             this.start = start;
             this.end = end;
-            this.maxAge = Math.max(6, maxAge);
+            this.ttlTicks = ttlTicks;
         }
     }
 
-    private static final List<FiredBeamInstance> FIRED_BEAMS = new ArrayList<>();
+    private static final Map<Integer, ContinuousBeamState> ACTIVE_PLAYER_BEAMS = new HashMap<>();
 
-    public static void spawnFiredBeam(double sx, double sy, double sz, double ex, double ey, double ez, int durationTicks) {
-        synchronized (FIRED_BEAMS) {
-            FIRED_BEAMS.add(new FiredBeamInstance(new Vec3(sx, sy, sz), new Vec3(ex, ey, ez), durationTicks));
+    public static void updateContinuousBeam(int shooterId, boolean active,
+                                            double sx, double sy, double sz,
+                                            double ex, double ey, double ez) {
+        synchronized (ACTIVE_PLAYER_BEAMS) {
+            if (!active) {
+                ACTIVE_PLAYER_BEAMS.remove(shooterId);
+            } else {
+                ACTIVE_PLAYER_BEAMS.put(shooterId, new ContinuousBeamState(
+                        new Vec3(sx, sy, sz), new Vec3(ex, ey, ez), 4
+                ));
+            }
         }
     }
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
-        synchronized (FIRED_BEAMS) {
-            Iterator<FiredBeamInstance> it = FIRED_BEAMS.iterator();
+        synchronized (ACTIVE_PLAYER_BEAMS) {
+            Iterator<Map.Entry<Integer, ContinuousBeamState>> it = ACTIVE_PLAYER_BEAMS.entrySet().iterator();
             while (it.hasNext()) {
-                FiredBeamInstance b = it.next();
-                b.age++;
-                if (b.age > b.maxAge) {
+                Map.Entry<Integer, ContinuousBeamState> entry = it.next();
+                entry.getValue().ttlTicks--;
+                if (entry.getValue().ttlTicks <= 0) {
                     it.remove();
                 }
             }
@@ -82,7 +93,7 @@ public class DetainerArmAndLaserRenderer {
         double elapsedSec = System.nanoTime() / 1_000_000_000.0;
         boolean isFirstPerson = mc.options.getCameraType().isFirstPerson();
 
-        // 1) Render Detainer Claw Laser Lines, Growing Charge Sphere, Absorption Shield & 1st-Person Claws
+        // 1) Render Detainer Claw Laser Lines, Growing 2.0s Charge Sphere, Continuous Firing Beam & Front Absorption Cage
         for (Player player : mc.level.players()) {
             if (!player.isAlive() || player.isSpectator() || !AstroFlightHandler.isWearingSuit(player)) {
                 continue;
@@ -91,22 +102,18 @@ public class DetainerArmAndLaserRenderer {
             renderPlayerDetainerEffects(consumer, matrix, player, partialTicks, elapsedSec, isLocal && isFirstPerson);
         }
 
-        // 2) Render Fired Charged Detainer Plasma Beams
-        List<FiredBeamInstance> beamSnapshot;
-        synchronized (FIRED_BEAMS) {
-            beamSnapshot = new ArrayList<>(FIRED_BEAMS);
-        }
-        for (FiredBeamInstance beam : beamSnapshot) {
-            float progress = Mth.clamp((beam.age + partialTicks) / (float) beam.maxAge, 0.0F, 1.0F);
-            float fade = (1.0F - progress) * (1.0F - progress * 0.2F);
-            float pulse = 0.90F + 0.18F * (float) Math.sin(elapsedSec * 52.0);
-
-            renderThickBeam(consumer, matrix, beam.start, beam.end,
-                    0.56F * fade * pulse, 1.0F, 0.45F, 0.02F, 0.68F * fade);
-            renderThickBeam(consumer, matrix, beam.start, beam.end,
-                    0.32F * fade * pulse, 1.0F, 0.82F, 0.14F, 0.88F * fade);
-            renderThickBeam(consumer, matrix, beam.start, beam.end,
-                    0.14F * fade * pulse, 1.0F, 0.98F, 0.72F, 0.98F * fade);
+        // 2) Render Remote Players' Continuous Beams from synced state
+        synchronized (ACTIVE_PLAYER_BEAMS) {
+            for (Map.Entry<Integer, ContinuousBeamState> entry : ACTIVE_PLAYER_BEAMS.entrySet()) {
+                if (entry.getKey() == mc.player.getId()) {
+                    continue; // Local player beam is rendered smoothly with zero latency in renderPlayerDetainerEffects
+                }
+                Entity shooter = mc.level.getEntity(entry.getKey());
+                if (shooter == null || !shooter.isAlive()) continue;
+                ContinuousBeamState b = entry.getValue();
+                float pulse = 0.88F + 0.18F * (float) Math.sin(elapsedSec * 60.0);
+                renderVolumetricDetainerBeam(consumer, matrix, b.start, b.end, pulse);
+            }
         }
 
         poseStack.popPose();
@@ -118,9 +125,10 @@ public class DetainerArmAndLaserRenderer {
                                                     double elapsedSec, boolean firstPersonLocal) {
         var data = player.getPersistentData();
         boolean aimMode = data.getBoolean("astrotech_claw_aim");
-        boolean charging = data.getBoolean("astrotech_claw_charging");
+        boolean charging = aimMode && data.getBoolean("astrotech_claw_charging");
         int chargeTicks = data.getInt("astrotech_claw_charge_ticks");
-        boolean absorbing = data.getBoolean("astrotech_claw_absorbing");
+        boolean firing = aimMode && data.getBoolean("astrotech_claw_firing");
+        boolean absorbing = aimMode && data.getBoolean("astrotech_claw_absorbing");
 
         double px = Mth.lerp(partialTicks, player.xo, player.getX());
         double py = Mth.lerp(partialTicks, player.yo, player.getY());
@@ -146,38 +154,59 @@ public class DetainerArmAndLaserRenderer {
         Vec3 rightTopDome, rightBotDome;
         Vec3 leftTopDome, leftBotDome;
 
-        if (absorbing) {
-            // Deployed directly IN FRONT of the player with claws spread wide!
+        if (!aimMode) {
+            // R OFF: Claws stowed above shoulders, stationary (no rotation)
+            if (firstPersonLocal) {
+                return;
+            }
+            Vec3 shoulderTop = new Vec3(px, py + (player.isCrouching() ? 1.48 : 1.72), pz);
+            rightClawCenter = shoulderTop.subtract(bodyForward.scale(0.15)).add(bodyRight.scale(0.62));
+            leftClawCenter  = shoulderTop.subtract(bodyForward.scale(0.15)).subtract(bodyRight.scale(0.62));
+
+            rightTopDome = rightClawCenter.add(0.0, 0.25, 0.0);
+            rightBotDome = rightClawCenter.subtract(0.0, 0.25, 0.0);
+            leftTopDome  = leftClawCenter.add(0.0, 0.25, 0.0);
+            leftBotDome  = leftClawCenter.subtract(0.0, 0.25, 0.0);
+        } else if (absorbing) {
+            // R ON + Right-Click Hold:
+            // Exact hexagonal double-claw energy trap from image_1a7c60.jpg!
             Vec3 base = firstPersonLocal
-                    ? new Vec3(px, py + player.getEyeHeight() - 0.14, pz)
-                    : new Vec3(px, py + (player.isCrouching() ? 1.05 : 1.28), pz);
-            double fwdDist = firstPersonLocal ? 1.25 : 1.20;
-            double sideSpread = firstPersonLocal ? 0.44 : 0.46;
-            double jawHalfGap = 0.46; // Wide open claws
+                    ? new Vec3(px, py + player.getEyeHeight() - 0.12, pz)
+                    : new Vec3(px, py + (player.isCrouching() ? 1.24 : 1.48), pz);
+            double fwdDist = firstPersonLocal ? 1.28 : 1.25;
+            double sideSpread = firstPersonLocal ? 0.34 : 0.36;
+            double jawHalfGap = firstPersonLocal ? 0.36 : 0.38;
 
             rightClawCenter = base.add(look.scale(fwdDist)).add(lookRight.scale(sideSpread));
             leftClawCenter  = base.add(look.scale(fwdDist)).subtract(lookRight.scale(sideSpread));
 
-            rightTopDome = rightClawCenter.add(lookUp.scale(jawHalfGap));
-            rightBotDome = rightClawCenter.subtract(lookUp.scale(jawHalfGap));
-            leftTopDome  = leftClawCenter.add(lookUp.scale(jawHalfGap));
-            leftBotDome  = leftClawCenter.subtract(lookUp.scale(jawHalfGap));
-        } else if (charging || aimMode) {
-            // Deployed forward flanking the player, following look pitch!
+            // Two emitter discs side-by-side on top, two emitter discs side-by-side on bottom!
+            double innerTopX = sideSpread * 0.56;
+            rightTopDome = base.add(look.scale(fwdDist + 0.06)).add(lookRight.scale(innerTopX)).add(lookUp.scale(jawHalfGap));
+            leftTopDome  = base.add(look.scale(fwdDist + 0.06)).subtract(lookRight.scale(innerTopX)).add(lookUp.scale(jawHalfGap));
+            rightBotDome = base.add(look.scale(fwdDist + 0.06)).add(lookRight.scale(innerTopX)).subtract(lookUp.scale(jawHalfGap));
+            leftBotDome  = base.add(look.scale(fwdDist + 0.06)).subtract(lookRight.scale(innerTopX)).subtract(lookUp.scale(jawHalfGap));
+        } else {
+            // R ON (Aim Switch Active / 2.0s Charging / Continuous Firing):
+            // Positioned above & flanking shoulders, tracking player look direction!
             Vec3 base = firstPersonLocal
-                    ? new Vec3(px, py + player.getEyeHeight() - 0.18, pz)
-                    : new Vec3(px, py + (player.isCrouching() ? 1.02 : 1.25), pz);
-            double fwdDist = firstPersonLocal ? 1.22 : 1.15;
-            double sideSpread = firstPersonLocal ? 0.56 : 0.68;
+                    ? new Vec3(px, py + player.getEyeHeight() - 0.10, pz)
+                    : new Vec3(px, py + (player.isCrouching() ? 1.40 : 1.65), pz);
+            double fwdDist = firstPersonLocal ? 1.20 : 1.12;
+            double sideSpread = firstPersonLocal ? 0.56 : 0.64;
 
-            float chargeRatio = charging ? Mth.clamp((chargeTicks + partialTicks) / 70.0F, 0.0F, 1.0F) : 0.0F;
-            double jawHalfGap = 0.28 + 0.12 * chargeRatio;
+            float chargeRatio = charging
+                    ? Mth.clamp((chargeTicks + partialTicks) / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F)
+                    : (firing ? 1.0F : 0.0F);
+            double jawHalfGap = 0.27 + 0.11 * chargeRatio;
 
             rightClawCenter = base.add(look.scale(fwdDist)).add(lookRight.scale(sideSpread));
             leftClawCenter  = base.add(look.scale(fwdDist)).subtract(lookRight.scale(sideSpread));
 
-            // Rotate upper & lower emitter domes around the forward axis when charging!
-            double spinAngle = charging ? (elapsedSec * (4.0 + 22.0 * chargeRatio)) : 0.0;
+            // Slow rotation when R is ON (1.15 rad/s), fast spin during 2.0s charge or continuous firing!
+            double spinSpeed = firing ? 12.0 : (charging ? (3.5 + 24.0 * chargeRatio) : 1.15);
+            double spinAngle = elapsedSec * spinSpeed;
+
             Vec3 rOffset = lookUp.scale(Math.cos(spinAngle) * jawHalfGap).add(lookRight.scale(Math.sin(spinAngle) * jawHalfGap));
             Vec3 lOffset = lookUp.scale(Math.cos(-spinAngle) * jawHalfGap).add(lookRight.scale(Math.sin(-spinAngle) * jawHalfGap));
 
@@ -185,105 +214,164 @@ public class DetainerArmAndLaserRenderer {
             rightBotDome = rightClawCenter.subtract(rOffset);
             leftTopDome  = leftClawCenter.add(lOffset);
             leftBotDome  = leftClawCenter.subtract(lOffset);
-        } else {
-            // Stowed / Idle beside upper shoulders
-            if (firstPersonLocal) {
-                return;
+        }
+
+        // Render 1st-Person Mechanical Claw Structure when R is ON in 1st person
+        if (firstPersonLocal && aimMode) {
+            if (absorbing) {
+                renderFirstPersonHexTrapClaws(consumer, matrix, look, lookRight, lookUp,
+                        rightClawCenter, rightTopDome, rightBotDome,
+                        leftClawCenter, leftTopDome, leftBotDome);
+            } else {
+                renderFirstPersonShoulderClaws(consumer, matrix, look, lookRight, lookUp,
+                        rightClawCenter, rightTopDome, rightBotDome,
+                        leftClawCenter, leftTopDome, leftBotDome);
             }
-            Vec3 shoulderBase = new Vec3(px, py + (player.isCrouching() ? 1.12 : 1.35), pz);
-            rightClawCenter = shoulderBase.subtract(bodyForward.scale(0.18)).add(bodyRight.scale(0.66));
-            leftClawCenter  = shoulderBase.subtract(bodyForward.scale(0.18)).subtract(bodyRight.scale(0.66));
-
-            rightTopDome = rightClawCenter.add(0.0, 0.26, 0.0);
-            rightBotDome = rightClawCenter.subtract(0.0, 0.26, 0.0);
-            leftTopDome  = leftClawCenter.add(0.0, 0.26, 0.0);
-            leftBotDome  = leftClawCenter.subtract(0.0, 0.26, 0.0);
         }
 
-        // Render 1st-Person Mechanical Claw Struts & Emitter Discs when active in 1st person
-        if (firstPersonLocal && (aimMode || charging || absorbing)) {
-            renderFirstPersonClawSilhouette(consumer, matrix, look, lookRight, lookUp,
-                    rightClawCenter, rightTopDome, rightBotDome,
-                    leftClawCenter, leftTopDome, leftBotDome);
-        }
-
-        // 1) Laser lines visible between the mechanical arms and between each claw's jaws!
-        float pulse = 0.85F + 0.15F * (float) Math.sin(elapsedSec * 22.0);
-        float lineAlpha = (charging || absorbing || aimMode) ? 0.90F * pulse : 0.58F * pulse;
+        // 1) Laser lines visible between the mechanical arms and between each claw's jaws
+        float pulse = 0.85F + 0.15F * (float) Math.sin(elapsedSec * 24.0);
+        float lineAlpha = aimMode ? 0.92F * pulse : 0.55F * pulse;
 
         // Vertical laser lines inside each claw (top emitter <-> bottom emitter)
-        renderThinLaserLine(consumer, matrix, rightTopDome, rightBotDome, 0.022F, 1.0F, 0.52F, 0.05F, lineAlpha);
-        renderThinLaserLine(consumer, matrix, rightTopDome, rightBotDome, 0.009F, 1.0F, 0.94F, 0.65F, lineAlpha);
+        renderThinLaserLine(consumer, matrix, rightTopDome, rightBotDome, 0.024F, 1.0F, 0.52F, 0.05F, lineAlpha);
+        renderThinLaserLine(consumer, matrix, rightTopDome, rightBotDome, 0.010F, 1.0F, 0.94F, 0.65F, lineAlpha);
 
-        renderThinLaserLine(consumer, matrix, leftTopDome, leftBotDome, 0.022F, 1.0F, 0.52F, 0.05F, lineAlpha);
-        renderThinLaserLine(consumer, matrix, leftTopDome, leftBotDome, 0.009F, 1.0F, 0.94F, 0.65F, lineAlpha);
+        renderThinLaserLine(consumer, matrix, leftTopDome, leftBotDome, 0.024F, 1.0F, 0.52F, 0.05F, lineAlpha);
+        renderThinLaserLine(consumer, matrix, leftTopDome, leftBotDome, 0.010F, 1.0F, 0.94F, 0.65F, lineAlpha);
 
-        // Horizontal laser tether line bridging between the Right & Left mechanical arms!
-        if (aimMode || charging || absorbing) {
+        // Horizontal laser line bridging between the Right & Left mechanical arms when R is ON
+        if (aimMode && !absorbing) {
             renderThinLaserLine(consumer, matrix, rightClawCenter, leftClawCenter, 0.024F, 1.0F, 0.48F, 0.04F, lineAlpha * 0.92F);
             renderThinLaserLine(consumer, matrix, rightClawCenter, leftClawCenter, 0.010F, 1.0F, 0.95F, 0.68F, lineAlpha);
         }
 
-        // 2) Left-Click 3.5s Charging: Growing Spherical Laser Orb ("동그란 레이저") between the laser lines!
+        // 2) Left-Click 2.0s Charging: Growing Spherical Laser Orb between the laser lines!
         if (charging && chargeTicks > 0) {
-            float chargeProgress = Mth.clamp((chargeTicks + partialTicks) / 70.0F, 0.0F, 1.0F);
+            float chargeProgress = Mth.clamp((chargeTicks + partialTicks) / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
             Vec3 orbCenter = rightClawCenter.lerp(leftClawCenter, 0.5);
 
-            // Cross-laced energy lines feeding from all 4 claw emitters into the growing center sphere
-            renderThinLaserLine(consumer, matrix, rightTopDome, orbCenter, 0.018F, 1.0F, 0.62F, 0.08F, 0.85F);
-            renderThinLaserLine(consumer, matrix, rightBotDome, orbCenter, 0.018F, 1.0F, 0.62F, 0.08F, 0.85F);
-            renderThinLaserLine(consumer, matrix, leftTopDome, orbCenter, 0.018F, 1.0F, 0.62F, 0.08F, 0.85F);
-            renderThinLaserLine(consumer, matrix, leftBotDome, orbCenter, 0.018F, 1.0F, 0.62F, 0.08F, 0.85F);
+            // Energy feed lines from all 4 emitter domes into the growing center sphere
+            renderThinLaserLine(consumer, matrix, rightTopDome, orbCenter, 0.018F, 1.0F, 0.62F, 0.08F, 0.88F);
+            renderThinLaserLine(consumer, matrix, rightBotDome, orbCenter, 0.018F, 1.0F, 0.62F, 0.08F, 0.88F);
+            renderThinLaserLine(consumer, matrix, leftTopDome, orbCenter, 0.018F, 1.0F, 0.62F, 0.08F, 0.88F);
+            renderThinLaserLine(consumer, matrix, leftBotDome, orbCenter, 0.018F, 1.0F, 0.62F, 0.08F, 0.88F);
 
-            // Sphere radius grows smoothly over 3.5 seconds from 0.05 to 0.48 blocks
-            float spherePulse = 1.0F + 0.12F * (float) Math.sin(elapsedSec * (16.0 + 28.0 * chargeProgress));
+            float spherePulse = 1.0F + 0.12F * (float) Math.sin(elapsedSec * (18.0 + 30.0 * chargeProgress));
             float outerRadius = Mth.lerp(chargeProgress, 0.05F, 0.46F) * spherePulse;
             float innerRadius = outerRadius * 0.58F;
 
-            // Outer fiery orange plasma sphere
-            renderGlowingEnergySphere(consumer, matrix, orbCenter, outerRadius,
-                    1.0F, 0.44F, 0.02F, 0.78F);
-            // Inner blazing white-yellow laser core sphere
-            renderGlowingEnergySphere(consumer, matrix, orbCenter, innerRadius,
-                    1.0F, 0.96F, 0.68F, 0.98F);
+            renderGlowingEnergySphere(consumer, matrix, orbCenter, outerRadius, 1.0F, 0.44F, 0.02F, 0.80F);
+            renderGlowingEnergySphere(consumer, matrix, orbCenter, innerRadius, 1.0F, 0.96F, 0.68F, 0.98F);
         }
 
-        // 3) Right-Click Absorption: Energy Catch Web & Vortex between the front spread claws!
-        if (absorbing) {
-            Vec3 shieldCenter = rightClawCenter.lerp(leftClawCenter, 0.5);
-            renderThinLaserLine(consumer, matrix, rightTopDome, leftTopDome, 0.020F, 0.25F, 0.72F, 1.0F, 0.82F);
-            renderThinLaserLine(consumer, matrix, rightBotDome, leftBotDome, 0.020F, 0.25F, 0.72F, 1.0F, 0.82F);
-            renderThinLaserLine(consumer, matrix, rightTopDome, leftBotDome, 0.018F, 1.0F, 0.55F, 0.08F, 0.78F);
-            renderThinLaserLine(consumer, matrix, leftTopDome, rightBotDome, 0.018F, 1.0F, 0.55F, 0.08F, 0.78F);
+        // 3) Continuous Rapid-Ticking ("드르르르륵") Detainer Laser Beam while firing!
+        if (firing) {
+            Vec3 focalOrigin = rightClawCenter.lerp(leftClawCenter, 0.5);
+            Vec3 eyeStart = new Vec3(px, py + player.getEyeHeight(), pz);
+            Vec3 rayEnd = eyeStart.add(look.scale(52.0));
+            BlockHitResult blockHit = player.level().clip(new ClipContext(
+                    eyeStart, rayEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
+            ));
+            Vec3 actualEnd = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : rayEnd;
 
-            float shieldPulse = 0.92F + 0.10F * (float) Math.sin(elapsedSec * 18.0);
-            renderGlowingEnergySphere(consumer, matrix, shieldCenter, 0.22F * shieldPulse,
-                    0.18F, 0.68F, 1.0F, 0.55F);
+            float beamPulse = 0.88F + 0.18F * (float) Math.sin(elapsedSec * 62.0);
+            // Twin feed beams from left & right claws into focal muzzle + main devastating continuous beam!
+            renderVolumetricDetainerBeam(consumer, matrix, rightClawCenter, focalOrigin.add(look.scale(0.35)), beamPulse * 0.55F);
+            renderVolumetricDetainerBeam(consumer, matrix, leftClawCenter, focalOrigin.add(look.scale(0.35)), beamPulse * 0.55F);
+            renderVolumetricDetainerBeam(consumer, matrix, focalOrigin, actualEnd, beamPulse);
+            renderGlowingEnergySphere(consumer, matrix, focalOrigin, 0.30F * beamPulse, 1.0F, 0.85F, 0.25F, 0.95F);
+        }
+
+        // 4) Right-Click Energy Absorption (matching image_1a7c60.jpg!):
+        //    Two thick vertical golden-orange plasma columns bridging top & bottom emitter pads
+        //    + blazing solar-yellow central absorbed energy core + shimmering capture field!
+        if (absorbing) {
+            Vec3 trapCenter = rightClawCenter.lerp(leftClawCenter, 0.5);
+            float corePulse = 0.92F + 0.14F * (float) Math.sin(elapsedSec * 28.0);
+
+            // Twin vertical plasma columns between top & bottom emitter pads (exact vertical columns in image_1a7c60.jpg!)
+            renderThickBeam(consumer, matrix, rightTopDome, rightBotDome, 0.068F * corePulse, 1.0F, 0.62F, 0.08F, 0.78F);
+            renderThickBeam(consumer, matrix, rightTopDome, rightBotDome, 0.030F * corePulse, 1.0F, 0.95F, 0.68F, 0.96F);
+
+            renderThickBeam(consumer, matrix, leftTopDome, leftBotDome, 0.068F * corePulse, 1.0F, 0.62F, 0.08F, 0.78F);
+            renderThickBeam(consumer, matrix, leftTopDome, leftBotDome, 0.030F * corePulse, 1.0F, 0.95F, 0.68F, 0.96F);
+
+            // Central blazing solar-yellow/orange absorbed energy core trapped inside the double-claw gate!
+            renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.34F * corePulse, 1.0F, 0.52F, 0.04F, 0.72F);
+            renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.19F * corePulse, 1.0F, 0.95F, 0.58F, 0.98F);
         }
     }
 
-    private static void renderFirstPersonClawSilhouette(VertexConsumer consumer, Matrix4f matrix,
-                                                        Vec3 look, Vec3 right, Vec3 up,
-                                                        Vec3 rCenter, Vec3 rTop, Vec3 rBot,
-                                                        Vec3 lCenter, Vec3 lTop, Vec3 lBot) {
-        Vec3 rBack = rCenter.subtract(look.scale(0.85)).add(right.scale(0.18)).subtract(up.scale(0.14));
-        Vec3 lBack = lCenter.subtract(look.scale(0.85)).subtract(right.scale(0.18)).subtract(up.scale(0.14));
+    private static void renderFirstPersonHexTrapClaws(VertexConsumer consumer, Matrix4f matrix,
+                                                       Vec3 look, Vec3 right, Vec3 up,
+                                                       Vec3 rCenter, Vec3 rTop, Vec3 rBot,
+                                                       Vec3 lCenter, Vec3 lTop, Vec3 lBot) {
+        Vec3 rBack = rCenter.subtract(look.scale(0.80)).add(right.scale(0.28)).subtract(up.scale(0.10));
+        Vec3 lBack = lCenter.subtract(look.scale(0.80)).subtract(right.scale(0.28)).subtract(up.scale(0.10));
 
-        // Hydraulic forearm booms
+        // Hydraulic forearm booms coming in from left & right
+        renderThickBeam(consumer, matrix, rBack, rCenter, 0.052F, 0.24F, 0.27F, 0.34F, 0.94F);
+        renderThickBeam(consumer, matrix, lBack, lCenter, 0.052F, 0.24F, 0.27F, 0.34F, 0.94F);
+
+        // Angled C-shaped claw brackets forming the hexagonal trap in front (matching image_1a7c60.jpg)
+        Vec3 rTopCorner = rCenter.add(up.scale(0.36)).add(right.scale(0.06));
+        Vec3 rBotCorner = rCenter.subtract(up.scale(0.36)).add(right.scale(0.06));
+        Vec3 lTopCorner = lCenter.add(up.scale(0.36)).subtract(right.scale(0.06));
+        Vec3 lBotCorner = lCenter.subtract(up.scale(0.36)).subtract(right.scale(0.06));
+
+        renderThickBeam(consumer, matrix, rCenter, rTopCorner, 0.044F, 0.32F, 0.36F, 0.44F, 0.95F);
+        renderThickBeam(consumer, matrix, rTopCorner, rTop,      0.044F, 0.32F, 0.36F, 0.44F, 0.95F);
+        renderThickBeam(consumer, matrix, rCenter, rBotCorner, 0.044F, 0.32F, 0.36F, 0.44F, 0.95F);
+        renderThickBeam(consumer, matrix, rBotCorner, rBot,      0.044F, 0.32F, 0.36F, 0.44F, 0.95F);
+
+        renderThickBeam(consumer, matrix, lCenter, lTopCorner, 0.044F, 0.32F, 0.36F, 0.44F, 0.95F);
+        renderThickBeam(consumer, matrix, lTopCorner, lTop,      0.044F, 0.32F, 0.36F, 0.44F, 0.95F);
+        renderThickBeam(consumer, matrix, lCenter, lBotCorner, 0.044F, 0.32F, 0.36F, 0.44F, 0.95F);
+        renderThickBeam(consumer, matrix, lBotCorner, lBot,      0.044F, 0.32F, 0.36F, 0.44F, 0.95F);
+
+        // Outer side stabilizer prongs jutting left & right
+        renderThickBeam(consumer, matrix, rCenter, rCenter.add(right.scale(0.24)).add(look.scale(0.08)), 0.036F, 0.28F, 0.32F, 0.39F, 0.94F);
+        renderThickBeam(consumer, matrix, lCenter, lCenter.subtract(right.scale(0.24)).add(look.scale(0.08)), 0.036F, 0.28F, 0.32F, 0.39F, 0.94F);
+
+        // Circular emitter disc pads + glowing copper-orange emitter domes at all 4 tips
+        renderGlowingEnergySphere(consumer, matrix, rTop, 0.072F, 0.36F, 0.38F, 0.44F, 0.95F);
+        renderGlowingEnergySphere(consumer, matrix, rBot, 0.072F, 0.36F, 0.38F, 0.44F, 0.95F);
+        renderGlowingEnergySphere(consumer, matrix, lTop, 0.072F, 0.36F, 0.38F, 0.44F, 0.95F);
+        renderGlowingEnergySphere(consumer, matrix, lBot, 0.072F, 0.36F, 0.38F, 0.44F, 0.95F);
+
+        renderGlowingEnergySphere(consumer, matrix, rTop.subtract(up.scale(0.03)), 0.052F, 1.0F, 0.52F, 0.10F, 0.98F);
+        renderGlowingEnergySphere(consumer, matrix, rBot.add(up.scale(0.03)),      0.052F, 1.0F, 0.52F, 0.10F, 0.98F);
+        renderGlowingEnergySphere(consumer, matrix, lTop.subtract(up.scale(0.03)), 0.052F, 1.0F, 0.52F, 0.10F, 0.98F);
+        renderGlowingEnergySphere(consumer, matrix, lBot.add(up.scale(0.03)),      0.052F, 1.0F, 0.52F, 0.10F, 0.98F);
+    }
+
+    private static void renderFirstPersonShoulderClaws(VertexConsumer consumer, Matrix4f matrix,
+                                                       Vec3 look, Vec3 right, Vec3 up,
+                                                       Vec3 rCenter, Vec3 rTop, Vec3 rBot,
+                                                       Vec3 lCenter, Vec3 lTop, Vec3 lBot) {
+        Vec3 rBack = rCenter.subtract(look.scale(0.85)).add(right.scale(0.18)).add(up.scale(0.06));
+        Vec3 lBack = lCenter.subtract(look.scale(0.85)).subtract(right.scale(0.18)).add(up.scale(0.06));
+
         renderThickBeam(consumer, matrix, rBack, rCenter, 0.055F, 0.24F, 0.27F, 0.34F, 0.92F);
         renderThickBeam(consumer, matrix, lBack, lCenter, 0.055F, 0.24F, 0.27F, 0.34F, 0.92F);
 
-        // Claw jaw brackets
         renderThickBeam(consumer, matrix, rCenter, rTop, 0.042F, 0.30F, 0.34F, 0.42F, 0.92F);
         renderThickBeam(consumer, matrix, rCenter, rBot, 0.042F, 0.30F, 0.34F, 0.42F, 0.92F);
         renderThickBeam(consumer, matrix, lCenter, lTop, 0.042F, 0.30F, 0.34F, 0.42F, 0.92F);
         renderThickBeam(consumer, matrix, lCenter, lBot, 0.042F, 0.30F, 0.34F, 0.42F, 0.92F);
 
-        // Glowing copper-orange emitter domes at tips
         renderGlowingEnergySphere(consumer, matrix, rTop, 0.055F, 1.0F, 0.48F, 0.08F, 0.95F);
         renderGlowingEnergySphere(consumer, matrix, rBot, 0.055F, 1.0F, 0.48F, 0.08F, 0.95F);
         renderGlowingEnergySphere(consumer, matrix, lTop, 0.055F, 1.0F, 0.48F, 0.08F, 0.95F);
         renderGlowingEnergySphere(consumer, matrix, lBot, 0.055F, 1.0F, 0.48F, 0.08F, 0.95F);
+    }
+
+    private static void renderVolumetricDetainerBeam(VertexConsumer consumer, Matrix4f matrix,
+                                                     Vec3 start, Vec3 end, float pulse) {
+        renderThickBeam(consumer, matrix, start, end, 0.46F * pulse, 1.0F, 0.45F, 0.02F, 0.65F);
+        renderThickBeam(consumer, matrix, start, end, 0.26F * pulse, 1.0F, 0.84F, 0.14F, 0.88F);
+        renderThickBeam(consumer, matrix, start, end, 0.11F * pulse, 1.0F, 0.98F, 0.72F, 0.98F);
     }
 
     private static void renderGlowingEnergySphere(VertexConsumer consumer, Matrix4f matrix,

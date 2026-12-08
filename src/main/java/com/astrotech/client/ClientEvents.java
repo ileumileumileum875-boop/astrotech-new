@@ -71,13 +71,15 @@ public class ClientEvents {
         private static Vec3 lastSyncedWishDir = Vec3.ZERO;
 
         // Detainer Mechanical Claw States
-        private static boolean clawAimMode = false; // Toggled by R key
+        private static boolean clawAimMode = false; // Master ON/OFF switch toggled by R key
         private static boolean prevRPressed = false;
         private static int leftHoldTicks = 0;
         private static int clawChargeTicks = 0;
+        private static int clawFiringTicks = 0;
         private static boolean clawAbsorbing = false;
         private static boolean lastSyncedClawAim = false;
         private static boolean lastSyncedClawCharging = false;
+        private static boolean lastSyncedClawFiring = false;
         private static boolean lastSyncedClawAbsorbing = false;
 
         private static float clientCoreEnergy = AstroFlightHandler.CORE_MAX_ENERGY;
@@ -335,6 +337,7 @@ public class ClientEvents {
                 prevRPressed = false;
                 leftHoldTicks = 0;
                 clawChargeTicks = 0;
+                clawFiringTicks = 0;
                 clawAbsorbing = false;
                 return;
             }
@@ -349,6 +352,7 @@ public class ClientEvents {
                 clawAimMode = false;
                 leftHoldTicks = 0;
                 clawChargeTicks = 0;
+                clawFiringTicks = 0;
                 clawAbsorbing = false;
                 prevWheelCenter = null;
                 currentBodyLean = 0.0F;
@@ -361,6 +365,7 @@ public class ClientEvents {
                 d.putBoolean("astrotech_claw_aim", false);
                 d.putBoolean("astrotech_claw_charging", false);
                 d.putInt("astrotech_claw_charge_ticks", 0);
+                d.putBoolean("astrotech_claw_firing", false);
                 d.putBoolean("astrotech_claw_absorbing", false);
                 return;
             }
@@ -429,83 +434,114 @@ public class ClientEvents {
             boolean ctrlJustPressed = ctrlCurrentlyDown && !prevCtrlPressed;
             boolean rJustPressed = rCurrentlyDown && !prevRPressed;
 
-            // R key toggle: Detainer Mechanical Arms forward look-tracking switch
+            // R key ON/OFF Master Switch for Detainer Mechanical Arms
             if (rJustPressed) {
                 clawAimMode = !clawAimMode;
                 if (clawAimMode) {
                     player.playSound(SoundEvents.PISTON_EXTEND, 0.85F, 1.45F);
                     player.playSound(SoundEvents.BEACON_ACTIVATE, 0.45F, 1.85F);
                 } else {
+                    // Turning R OFF immediately cancels charging, firing, and absorption
+                    leftHoldTicks = 0;
+                    clawChargeTicks = 0;
+                    clawFiringTicks = 0;
+                    clawAbsorbing = false;
                     player.playSound(SoundEvents.PISTON_CONTRACT, 0.85F, 1.25F);
                 }
             }
             prevRPressed = rCurrentlyDown;
 
-            // Right-Click Hold: Deploy Detainer Claws in front & open jaws to absorb incoming lasers
             boolean prevAbsorbing = clawAbsorbing;
-            clawAbsorbing = rightMouseDown && !player.isUsingItem();
-            if (clawAbsorbing && !prevAbsorbing) {
-                player.playSound(SoundEvents.PISTON_EXTEND, 0.85F, 1.35F);
-                player.playSound(SoundEvents.BEACON_ACTIVATE, 0.50F, 1.75F);
-            } else if (!clawAbsorbing && prevAbsorbing) {
-                player.playSound(SoundEvents.PISTON_CONTRACT, 0.75F, 1.20F);
-            }
-
-            // Left-Click Hold (3.5s = 70 ticks): Rotate claws & grow spherical laser orb -> Fire Beam!
-            boolean fireChargedLaserNow = false;
             boolean isChargingNow = false;
+            boolean isFiringNow = false;
 
-            if (leftMouseDown && !clawAbsorbing) {
-                leftHoldTicks++;
-                // Start spinning & charging after 3 ticks (0.15s) so quick melee taps still work
-                if (leftHoldTicks >= 3) {
-                    float totalAvailableEnergy = clientCoreEnergy + clientExtraEnergy;
-                    if (totalAvailableEnergy >= AstroFlightHandler.CLAW_LASER_ENERGY_COST || !isClientCoreOverheated()) {
-                        isChargingNow = true;
-                        clawChargeTicks++;
-
-                        // Rising charge hum & mechanical whirl audio
-                        if (clawChargeTicks % 5 == 0) {
-                            float ratio = Mth.clamp(clawChargeTicks / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
-                            level.playLocalSound(player.getX(), player.getY() + 1.2, player.getZ(),
-                                    SoundEvents.BEACON_AMBIENT, SoundSource.PLAYERS,
-                                    0.35F + 0.35F * ratio, 0.85F + 1.15F * ratio, false);
-                        }
-
-                        if (clawChargeTicks >= AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS) {
-                            fireChargedLaserNow = true;
-                            clawChargeTicks = 0;
-                            leftHoldTicks = -8; // Brief post-fire cooldown before next charge cycle
-                            isChargingNow = false;
-                        }
-                    } else if (leftHoldTicks == 3) {
-                        player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.70F);
-                    }
-                }
-            } else {
+            if (!clawAimMode) {
+                // R switch is OFF -> Laser firing and energy absorption are disabled!
+                clawAbsorbing = false;
                 leftHoldTicks = 0;
                 clawChargeTicks = 0;
-                isChargingNow = false;
+                clawFiringTicks = 0;
+            } else {
+                // R switch is ON -> Right-Click deploys front hexagonal double-claw cage for Energy Absorption
+                clawAbsorbing = rightMouseDown && !player.isUsingItem();
+                if (clawAbsorbing && !prevAbsorbing) {
+                    player.playSound(SoundEvents.PISTON_EXTEND, 0.85F, 1.35F);
+                    player.playSound(SoundEvents.BEACON_ACTIVATE, 0.50F, 1.75F);
+                } else if (!clawAbsorbing && prevAbsorbing) {
+                    player.playSound(SoundEvents.PISTON_CONTRACT, 0.75F, 1.20F);
+                }
+
+                // R switch is ON -> Left-Click Hold (2.0s = 40 ticks) charges growing orb -> Continuous Rapid Laser Barrage!
+                if (clawAbsorbing) {
+                    leftHoldTicks = 0;
+                    clawChargeTicks = 0;
+                    clawFiringTicks = 0;
+                } else if (clawFiringTicks > 0) {
+                    // Currently firing the rapid multi-hit continuous laser barrage ("드르르르륵")!
+                    if (!leftMouseDown || (clientCoreEnergy + clientExtraEnergy) <= 0.5F) {
+                        clawFiringTicks = 0;
+                        leftHoldTicks = 0;
+                    } else {
+                        clawFiringTicks--;
+                        isFiringNow = true;
+                        if (clawFiringTicks == 0) {
+                            leftHoldTicks = -6;
+                        }
+                    }
+                } else if (leftMouseDown) {
+                    leftHoldTicks++;
+                    if (leftHoldTicks >= 3) {
+                        float totalAvailableEnergy = clientCoreEnergy + clientExtraEnergy;
+                        if (totalAvailableEnergy >= 8.0F || !isClientCoreOverheated()) {
+                            isChargingNow = true;
+                            clawChargeTicks++;
+
+                            if (clawChargeTicks % 4 == 0) {
+                                float ratio = Mth.clamp(clawChargeTicks / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
+                                level.playLocalSound(player.getX(), player.getY() + 1.2, player.getZ(),
+                                        SoundEvents.BEACON_AMBIENT, SoundSource.PLAYERS,
+                                        0.35F + 0.35F * ratio, 0.90F + 1.15F * ratio, false);
+                            }
+
+                            if (clawChargeTicks >= AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS) {
+                                // 2.0s charge complete -> enter continuous rapid-fire laser barrage!
+                                clawChargeTicks = 0;
+                                isChargingNow = false;
+                                clawFiringTicks = AstroFlightHandler.CLAW_BEAM_DURATION_TICKS;
+                                isFiringNow = true;
+                                player.playSound(SoundEvents.WARDEN_SONIC_BOOM, 1.10F, 1.35F);
+                            }
+                        } else if (leftHoldTicks == 3) {
+                            player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.70F);
+                        }
+                    }
+                } else {
+                    leftHoldTicks = 0;
+                    clawChargeTicks = 0;
+                    isChargingNow = false;
+                }
             }
 
             pData.putBoolean("astrotech_claw_aim", clawAimMode);
             pData.putBoolean("astrotech_claw_charging", isChargingNow);
             pData.putInt("astrotech_claw_charge_ticks", clawChargeTicks);
+            pData.putBoolean("astrotech_claw_firing", isFiringNow);
             pData.putBoolean("astrotech_claw_absorbing", clawAbsorbing);
 
             if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
                 boolean clawChanged = (clawAimMode != lastSyncedClawAim)
                         || (isChargingNow != lastSyncedClawCharging)
+                        || (isFiringNow != lastSyncedClawFiring)
                         || (clawAbsorbing != lastSyncedClawAbsorbing)
-                        || fireChargedLaserNow
                         || (isChargingNow && clawChargeTicks % 4 == 0);
                 if (clawChanged) {
                     lastSyncedClawAim = clawAimMode;
                     lastSyncedClawCharging = isChargingNow;
+                    lastSyncedClawFiring = isFiringNow;
                     lastSyncedClawAbsorbing = clawAbsorbing;
                     try {
                         ModNetwork.CHANNEL.sendToServer(new ClawStatePacket(
-                                clawAimMode, isChargingNow, clawChargeTicks, clawAbsorbing, fireChargedLaserNow
+                                clawAimMode, isChargingNow, clawChargeTicks, isFiringNow, clawAbsorbing
                         ));
                     } catch (Throwable ignored) {
                     }

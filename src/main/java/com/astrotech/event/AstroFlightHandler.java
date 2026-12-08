@@ -70,9 +70,10 @@ public class AstroFlightHandler {
     public static final float MAX_TERRAIN_BREAK_HARDNESS = 12.0F;
 
     // Detainer Mechanical Claw Constants
-    public static final int CLAW_CHARGE_REQUIRED_TICKS = 70; // 3.5 seconds (70 ticks)
-    public static final float CLAW_LASER_DAMAGE = 48.0F;
-    public static final float CLAW_LASER_ENERGY_COST = 28.0F;
+    public static final int CLAW_CHARGE_REQUIRED_TICKS = 40; // 2.0 seconds (40 ticks)
+    public static final int CLAW_BEAM_DURATION_TICKS = 44;   // 2.2 seconds continuous rapid-ticking barrage
+    public static final float CLAW_BEAM_TICK_DAMAGE = 6.5F;  // Applied every 2 ticks with invulnerableTime = 0
+    public static final float CLAW_BEAM_DRAIN_PER_TICK = 0.65F;
 
     private static final Map<UUID, Map<UUID, Long>> DETAINER_RAM_COOLDOWNS = new HashMap<>();
 
@@ -81,7 +82,9 @@ public class AstroFlightHandler {
     }
 
     public static boolean isClawAbsorbing(Player player) {
-        return isWearingSuit(player) && player.getPersistentData().getBoolean("astrotech_claw_absorbing");
+        if (!isWearingSuit(player)) return false;
+        var d = player.getPersistentData();
+        return d.getBoolean("astrotech_claw_aim") && d.getBoolean("astrotech_claw_absorbing");
     }
 
     public static float getCoreEnergy(Player player) {
@@ -223,14 +226,31 @@ public class AstroFlightHandler {
     }
 
     /**
-     * Fires the 3.5-second Charged Detainer Plasma Laser Beam along the player's look direction.
+     * Rapid multi-hit continuous Detainer Laser Barrage ("드르르르륵") fired after 2.0s charge!
+     * Strips invulnerableTime on every 2-tick pulse so every hit registers as rapid machine-gun laser damage.
      */
-    public static void fireChargedDetainerLaser(ServerPlayer player) {
+    public static void tickContinuousDetainerBeam(ServerLevel level, ServerPlayer player) {
         if (!isWearingSuit(player)) return;
+        var data = player.getPersistentData();
+        boolean active = data.getBoolean("astrotech_claw_aim") && data.getBoolean("astrotech_claw_firing");
 
-        ServerLevel level = player.serverLevel();
+        if (!active) {
+            if (data.getBoolean("astrotech_was_firing_beam")) {
+                data.putBoolean("astrotech_was_firing_beam", false);
+                if (ModNetwork.CHANNEL != null) {
+                    ModNetwork.CHANNEL.send(
+                            PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
+                            new DetainerBeamPacket(player.getId(), false, 0, 0, 0, 0, 0, 0)
+                    );
+                }
+            }
+            return;
+        }
+
+        data.putBoolean("astrotech_was_firing_beam", true);
+
         Vec3 look = player.getLookAngle().normalize();
-        Vec3 start = player.getEyePosition().add(look.scale(1.15)).subtract(0.0, 0.14, 0.0);
+        Vec3 start = player.getEyePosition().add(look.scale(1.15)).subtract(0.0, 0.08, 0.0);
         double range = 52.0;
         Vec3 rayEnd = start.add(look.scale(range));
 
@@ -239,54 +259,63 @@ public class AstroFlightHandler {
         ));
         Vec3 actualEnd = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : rayEnd;
 
-        AABB searchBox = new AABB(start, actualEnd).inflate(1.5);
+        AABB searchBox = new AABB(start, actualEnd).inflate(1.35);
         List<LivingEntity> candidates = level.getEntitiesOfClass(
                 LivingEntity.class,
                 searchBox,
                 e -> e != player && e.isAlive() && !e.isSpectator() && e != player.getVehicle() && !e.isAlliedTo(player)
         );
 
-        for (LivingEntity target : candidates) {
-            AABB expanded = target.getBoundingBox().inflate(0.85);
+        LivingEntity hitEntity = null;
+        double bestDistSq = start.distanceToSqr(actualEnd);
+
+        for (LivingEntity cand : candidates) {
+            AABB expanded = cand.getBoundingBox().inflate(0.65);
             Optional<Vec3> hitPt = expanded.clip(start, actualEnd);
             if (hitPt.isPresent()) {
-                target.invulnerableTime = 0;
-                target.hurt(player.damageSources().indirectMagic(player, player), CLAW_LASER_DAMAGE);
-                target.invulnerableTime = 0;
-
-                target.setDeltaMovement(look.scale(1.65).add(0.0, 0.45, 0.0));
-                target.hurtMarked = true;
-
-                Vec3 hitLoc = hitPt.get();
-                level.sendParticles(ParticleTypes.EXPLOSION, hitLoc.x, hitLoc.y, hitLoc.z, 2, 0.3, 0.3, 0.3, 0.02);
+                double dSq = start.distanceToSqr(hitPt.get());
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq;
+                    hitEntity = cand;
+                    actualEnd = hitPt.get();
+                }
             }
         }
 
-        // Consume Extra Energy first (or CORE energy if Extra Energy is empty)
-        consumeCoreEnergy(player, CLAW_LASER_ENERGY_COST, true);
+        consumeCoreEnergy(player, CLAW_BEAM_DRAIN_PER_TICK, false);
 
-        level.playSound(null, start.x, start.y, start.z,
-                SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.85F, 0.85F);
-        level.playSound(null, start.x, start.y, start.z,
-                SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.35F, 1.15F);
-        level.playSound(null, actualEnd.x, actualEnd.y, actualEnd.z,
-                SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.25F, 0.95F);
+        // Rapid "드르르르륵" damage & crackle pulse every 2 ticks (0.1s)
+        if (player.tickCount % 2 == 0) {
+            level.playSound(null, start.x, start.y, start.z,
+                    SoundEvents.GUARDIAN_ATTACK, SoundSource.PLAYERS, 1.15F, 1.85F);
+            level.playSound(null, actualEnd.x, actualEnd.y, actualEnd.z,
+                    SoundEvents.BLAZE_SHOOT, SoundSource.PLAYERS, 0.70F, 1.95F);
 
-        ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
-                ? ModParticles.ASTRO_SPARK.get()
-                : ParticleTypes.FLAME;
-        level.sendParticles(spark, actualEnd.x, actualEnd.y, actualEnd.z, 32, 0.75, 0.75, 0.75, 0.28);
-        level.sendParticles(ParticleTypes.FLAME, actualEnd.x, actualEnd.y, actualEnd.z, 22, 0.65, 0.65, 0.65, 0.18);
-        level.sendParticles(ParticleTypes.EXPLOSION, actualEnd.x, actualEnd.y, actualEnd.z, 3, 0.45, 0.45, 0.45, 0.02);
+            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                    ? ModParticles.ASTRO_SPARK.get()
+                    : ParticleTypes.FLAME;
+            level.sendParticles(spark, actualEnd.x, actualEnd.y, actualEnd.z, 10, 0.30, 0.30, 0.30, 0.20);
+            level.sendParticles(ParticleTypes.FLAME, actualEnd.x, actualEnd.y, actualEnd.z, 6, 0.22, 0.22, 0.22, 0.12);
 
-        if (ModNetwork.CHANNEL != null) {
+            if (hitEntity != null) {
+                hitEntity.invulnerableTime = 0;
+                hitEntity.hurt(player.damageSources().indirectMagic(player, player), CLAW_BEAM_TICK_DAMAGE);
+                hitEntity.invulnerableTime = 0;
+
+                hitEntity.setDeltaMovement(
+                        hitEntity.getDeltaMovement().x * 0.5 + look.x * 0.45,
+                        Math.max(0.12, hitEntity.getDeltaMovement().y * 0.5 + look.y * 0.35),
+                        hitEntity.getDeltaMovement().z * 0.5 + look.z * 0.45
+                );
+                hitEntity.hurtMarked = true;
+            }
+        }
+
+        if (ModNetwork.CHANNEL != null && player.tickCount % 2 == 0) {
             ModNetwork.CHANNEL.send(
                     PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                    new DetainerBeamPacket(start.x, start.y, start.z, actualEnd.x, actualEnd.y, actualEnd.z, 22)
-            );
-            ModNetwork.CHANNEL.send(
-                    PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                    new WarpShockwavePacket(actualEnd.x, actualEnd.y, actualEnd.z, 4.2F, 10, true)
+                    new DetainerBeamPacket(player.getId(), true,
+                            start.x, start.y, start.z, actualEnd.x, actualEnd.y, actualEnd.z)
             );
         }
     }
@@ -419,7 +448,8 @@ public class AstroFlightHandler {
             }
 
             if (!player.level().isClientSide && player.level() instanceof ServerLevel serverLevel && player instanceof ServerPlayer serverPlayer) {
-                // Active frontal projectile/laser absorption sweep when Right-Click claws are deployed
+                // Continuous rapid-ticking Detainer Laser Barrage ("드르르르륵") & Front Absorption Sweep
+                tickContinuousDetainerBeam(serverLevel, serverPlayer);
                 if (isClawAbsorbing(serverPlayer)) {
                     sweepFrontClawAbsorption(serverLevel, serverPlayer);
                 }
@@ -453,6 +483,7 @@ public class AstroFlightHandler {
                 player.getPersistentData().putBoolean("astrotech_claw_aim", false);
                 player.getPersistentData().putBoolean("astrotech_claw_charging", false);
                 player.getPersistentData().putInt("astrotech_claw_charge_ticks", 0);
+                player.getPersistentData().putBoolean("astrotech_claw_firing", false);
                 player.getPersistentData().putBoolean("astrotech_claw_absorbing", false);
                 DETAINER_RAM_COOLDOWNS.remove(player.getUUID());
                 if (!player.level().isClientSide) {

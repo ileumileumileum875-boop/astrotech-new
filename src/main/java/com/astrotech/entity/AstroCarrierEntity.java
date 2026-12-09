@@ -608,7 +608,7 @@ public class AstroCarrierEntity extends Monster implements GeoEntity, IAstroUnit
 
                 for (LivingEntity victim : victims) {
                     if (victim instanceof ServerPlayer sp
-                            && AstroFlightHandler.tryAbsorbIncomingLaser(sp, origin, 14.0F)) {
+                            && AstroFlightHandler.tryAbsorbIncomingLaser(sp, origin, 3.5F)) {
                         continue;
                     }
                     victim.invulnerableTime = 0;

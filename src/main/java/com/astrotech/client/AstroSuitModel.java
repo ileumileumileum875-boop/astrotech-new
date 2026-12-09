@@ -190,19 +190,20 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Lowered to half-arm height (Y ~ 18.2), locked in front of the body,
-            // and both "ㄷ" grippers turned INWARD toward each other (-sign * 90 deg Y) to form a closed SQUARE ("□")!
+            // Arms flare outward (P4 at X ~ +/-10.1, Z ~ -11.3, Y ~ 18.2) so there is generous spacing
+            // between left and right mechanical arms, and both "ㄷ" grippers turn INWARD (+sign * 110 deg Y)
+            // so their jaws face each other ("⊏" + "⊐") to form a clean, wide SQUARE ("□") frame!
             targetJ1X = -79.0F * Mth.DEG_TO_RAD;
-            targetJ1Y = 0.0F;
-            targetJ1Z = sign * 10.0F * Mth.DEG_TO_RAD;
+            targetJ1Y = -sign * 20.0F * Mth.DEG_TO_RAD;
+            targetJ1Z = 0.0F;
             targetJ2X = -20.0F * Mth.DEG_TO_RAD;
             targetJ2Y = 0.0F;
-            targetJ2Z = -sign * 4.0F * Mth.DEG_TO_RAD;
+            targetJ2Z = 0.0F;
             targetJ3X = 20.0F * Mth.DEG_TO_RAD;
             targetJ3Y = 0.0F;
             targetLvlX = 79.0F * Mth.DEG_TO_RAD;
-            targetLvlZ = -sign * 6.0F * Mth.DEG_TO_RAD;
-            targetWristYaw = -sign * ((float) (Math.PI * 0.5));
+            targetLvlZ = 0.0F;
+            targetWristYaw = sign * 110.0F * Mth.DEG_TO_RAD;
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
             float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.016F;

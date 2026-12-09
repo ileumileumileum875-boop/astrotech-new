@@ -515,7 +515,7 @@ public class AstroDestructorEntity extends Monster implements GeoEntity, IAstroU
 
                 if (hitEntity != null && !IAstroUnit.isAstroUnit(hitEntity)) {
                     if (hitEntity instanceof ServerPlayer sp
-                            && AstroFlightHandler.tryAbsorbIncomingLaser(sp, origin, 8.5F)) {
+                            && AstroFlightHandler.tryAbsorbIncomingLaser(sp, origin, 2.0F)) {
                         return;
                     }
                     // Strip invulnerability frames BEFORE and AFTER hurt() so continuous beam deals rapid "드르르르륵" damage!

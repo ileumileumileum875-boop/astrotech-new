@@ -125,7 +125,7 @@ public class AstroLaserEntity extends Projectile {
             return;
         }
         if (target instanceof ServerPlayer serverPlayer
-                && AstroFlightHandler.tryAbsorbIncomingLaser(serverPlayer, this.position(), 22.0F)) {
+                && AstroFlightHandler.tryAbsorbIncomingLaser(serverPlayer, this.position(), 4.5F)) {
             this.discard();
             return;
         }

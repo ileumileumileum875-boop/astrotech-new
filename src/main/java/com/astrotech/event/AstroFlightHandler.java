@@ -411,7 +411,7 @@ public class AstroFlightHandler {
                         float hardness = state.getDestroySpeed(level, pos);
                         if (hardness < 0.0F || hardness > MAX_TERRAIN_BREAK_HARDNESS) continue;
                         if (!level.mayInteract(player, pos)) continue;
-                        if (level.destroyBlock(pos, true, player)) {
+                        if (level.destroyBlock(pos, false, player)) {
                             broken++;
                         }
                     }
@@ -466,7 +466,7 @@ public class AstroFlightHandler {
 
         // If Right-Click Detainer Claw Absorption is active and attack is from the front, absorb it!
         if (isClawAbsorbing(player) && (source.isIndirect() || source.getDirectEntity() instanceof Projectile)) {
-            if (tryAbsorbIncomingLaser(player, sourcePos, 16.0F)) {
+            if (tryAbsorbIncomingLaser(player, sourcePos, 4.0F)) {
                 event.setCanceled(true);
                 return;
             }
@@ -597,7 +597,7 @@ public class AstroFlightHandler {
         );
 
         for (Projectile proj : projectiles) {
-            float gain = (proj instanceof AstroLaserEntity) ? 24.0F : 14.0F;
+            float gain = (proj instanceof AstroLaserEntity) ? 4.5F : 3.0F;
             if (tryAbsorbIncomingLaser(player, proj.position(), gain)) {
                 proj.discard();
             }
@@ -831,7 +831,7 @@ public class AstroFlightHandler {
                     }
 
                     BlockPos immutablePos = cursor.immutable();
-                    if (level.destroyBlock(immutablePos, true, player)) {
+                    if (level.destroyBlock(immutablePos, false, player)) {
                         brokenCount++;
                         if (brokenCount <= 6) {
                             ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()

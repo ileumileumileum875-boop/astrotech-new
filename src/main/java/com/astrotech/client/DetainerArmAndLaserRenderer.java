@@ -572,8 +572,8 @@ public class DetainerArmAndLaserRenderer {
             float bodyYawRad = bodyYaw * Mth.DEG_TO_RAD;
             Vec3 bodyForward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
 
-            Vec3 lowBase = new Vec3(px, py + (player.isCrouching() ? 0.95 : 1.15), pz);
-            Vec3 trapCenter = lowBase.add(bodyForward.scale(0.42));
+            Vec3 lowBase = new Vec3(px, py + (player.isCrouching() ? 0.78 : 0.96), pz);
+            Vec3 trapCenter = lowBase.add(bodyForward.scale(0.55));
             float corePulse = 0.92F + 0.14F * (float) Math.sin(elapsedSec * 28.0);
             renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.22F * corePulse, 0.15F, 0.62F, 1.0F, 0.50F);
             renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.12F * corePulse, 0.72F, 0.92F, 1.0F, 0.85F);

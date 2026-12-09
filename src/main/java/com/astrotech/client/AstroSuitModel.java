@@ -193,21 +193,21 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Keep left/right Z-angles (baseJ1Z, baseJ2Z, baseLvlZ) and Y-angles (0) strictly UNCHANGED
-            // so left/right arm width never shifts! Lower only in height (X-pitch) to chest center (Y ~ 18.4)
-            // and turn ONLY the gripper joint (wristRoll) 90 deg inward to match the 1st-person square ("□")!
-            targetJ1X = -78.0F * Mth.DEG_TO_RAD;
-            targetJ1Y = 0.0F;
-            targetJ1Z = baseJ1Z;
-            targetJ2X = -38.0F * Mth.DEG_TO_RAD;
+            // Flare outward along the outer sides of the player's arms (P2 at X = +/-11.5, P4 at X = +/-12.3, Y = 15.35)
+            // so the arms NEVER cross in front of the chest, and turn ONLY the gripper joint inward
+            // (sign * 120 deg Y -> exact +/-90 deg facing) to frame a wide, centered SQUARE ("□") over the chest!
+            targetJ1X = -90.0F * Mth.DEG_TO_RAD;
+            targetJ1Y = -sign * 30.0F * Mth.DEG_TO_RAD;
+            targetJ1Z = 0.0F;
+            targetJ2X = -22.0F * Mth.DEG_TO_RAD;
             targetJ2Y = 0.0F;
-            targetJ2Z = baseJ2Z;
-            targetJ3X = -10.0F * Mth.DEG_TO_RAD;
+            targetJ2Z = 0.0F;
+            targetJ3X = 22.0F * Mth.DEG_TO_RAD;
             targetJ3Y = 0.0F;
-            targetLvlX = 126.0F * Mth.DEG_TO_RAD;
+            targetLvlX = 90.0F * Mth.DEG_TO_RAD;
             targetLvlY = 0.0F;
-            targetLvlZ = baseLvlZ;
-            targetWristYaw = sign * 90.0F * Mth.DEG_TO_RAD;
+            targetLvlZ = 0.0F;
+            targetWristYaw = sign * 120.0F * Mth.DEG_TO_RAD;
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
             float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.016F;

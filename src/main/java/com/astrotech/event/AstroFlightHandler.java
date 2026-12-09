@@ -87,7 +87,10 @@ public class AstroFlightHandler {
     }
 
     public static boolean isClawAimActive(Player player) {
-        return isWearingSuit(player) && !isCoreOverheated(player) && player.getPersistentData().getBoolean("astrotech_claw_aim");
+        return isWearingSuit(player)
+                && !isCoreOverheated(player)
+                && !player.getPersistentData().getBoolean("astrotech_boost")
+                && player.getPersistentData().getBoolean("astrotech_claw_aim");
     }
 
     public static boolean isClawAbsorbing(Player player) {
@@ -280,6 +283,7 @@ public class AstroFlightHandler {
         if (!isWearingSuit(player)) return;
         var data = player.getPersistentData();
         boolean active = !isCoreOverheated(player)
+                && !data.getBoolean("astrotech_boost")
                 && data.getBoolean("astrotech_claw_aim")
                 && data.getBoolean("astrotech_claw_firing");
 

@@ -74,7 +74,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             accelMode = data.getBoolean("astrotech_boost");
             groggy = AstroFlightHandler.isCoreOverheated(player);
             energyRatio = AstroFlightHandler.getCoreEnergy(player) / AstroFlightHandler.CORE_MAX_ENERGY;
-            clawAim = !groggy && data.getBoolean("astrotech_claw_aim");
+            clawAim = !groggy && !accelMode && data.getBoolean("astrotech_claw_aim");
             clawCharging = clawAim && data.getBoolean("astrotech_claw_charging");
             chargeTicks = data.getInt("astrotech_claw_charge_ticks");
             clawFiring = clawAim && data.getBoolean("astrotech_claw_firing");
@@ -190,20 +190,19 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Lower smoothly along the shoulder/arm line without bending/twisting the 3 arm joints,
-            // and turn ONLY the gripper joint (wristRoll) inward to form the square ("□") capture frame!
-            float lowerPitch = -24.0F * Mth.DEG_TO_RAD;
-            targetJ1X = lowerPitch;
-            targetJ1Y = 0.0F;
-            targetJ1Z = baseJ1Z;
-            targetJ2X = baseJ2X;
+            // Lower further down to chest level (wrist hubs at X = +/-13.0, Z = -9.6, Y = 15.05)
+            // with wide horizontal spacing and both "ㄷ" grippers turned inward to form a chest-level square ("□")!
+            targetJ1X = -95.0F * Mth.DEG_TO_RAD;
+            targetJ1Y = -sign * 32.0F * Mth.DEG_TO_RAD;
+            targetJ1Z = 0.0F;
+            targetJ2X = -20.0F * Mth.DEG_TO_RAD;
             targetJ2Y = 0.0F;
-            targetJ2Z = baseJ2Z;
-            targetJ3X = baseJ3X;
+            targetJ2Z = 0.0F;
+            targetJ3X = 20.0F * Mth.DEG_TO_RAD;
             targetJ3Y = 0.0F;
-            targetLvlX = baseLvlX - lowerPitch;
-            targetLvlZ = baseLvlZ;
-            targetWristYaw = -sign * 90.0F * Mth.DEG_TO_RAD;
+            targetLvlX = 95.0F * Mth.DEG_TO_RAD;
+            targetLvlZ = 0.0F;
+            targetWristYaw = sign * 122.0F * Mth.DEG_TO_RAD;
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
             float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.016F;

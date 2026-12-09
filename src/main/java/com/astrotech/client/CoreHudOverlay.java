@@ -33,7 +33,7 @@ public class CoreHudOverlay {
         int overheatTicks = ClientEvents.ForgeBusEvents.getClientOverheatTicks();
         boolean hitFlash = ClientEvents.ForgeBusEvents.isClientCoreHitFlash();
         boolean accelMode = mc.player.getPersistentData().getBoolean("astrotech_boost");
-        boolean clawAim = !overheated && mc.player.getPersistentData().getBoolean("astrotech_claw_aim");
+        boolean clawAim = !overheated && !accelMode && mc.player.getPersistentData().getBoolean("astrotech_claw_aim");
         boolean absorbing = clawAim && mc.player.getPersistentData().getBoolean("astrotech_claw_absorbing");
 
         if (overheated) {

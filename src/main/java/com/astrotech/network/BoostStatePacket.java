@@ -66,6 +66,13 @@ public class BoostStatePacket {
 
                 boolean allowedBoost = msg.boosting && !overheated && energy > 0.05F;
                 data.putBoolean("astrotech_boost", allowedBoost);
+                if (allowedBoost) {
+                    data.putBoolean("astrotech_claw_aim", false);
+                    data.putBoolean("astrotech_claw_charging", false);
+                    data.putInt("astrotech_claw_charge_ticks", 0);
+                    data.putBoolean("astrotech_claw_firing", false);
+                    data.putBoolean("astrotech_claw_absorbing", false);
+                }
                 data.putBoolean("astrotech_ctrl", msg.ctrlSprinting);
                 data.putBoolean("astrotech_has_wish", msg.hasWish);
                 data.putDouble("astrotech_wish_x", msg.wishX);

@@ -442,20 +442,32 @@ public class ClientEvents {
             boolean ctrlJustPressed = ctrlCurrentlyDown && !prevCtrlPressed;
             boolean rJustPressed = rCurrentlyDown && !prevRPressed;
 
-            // R key ON/OFF Master Switch for Detainer Mechanical Arms
+            // R key ON/OFF Master Switch for Detainer Mechanical Arms (disabled while Alt boost is active!)
             if (rJustPressed) {
-                clawAimMode = !clawAimMode;
-                if (clawAimMode) {
-                    player.playSound(SoundEvents.PISTON_EXTEND, 0.85F, 1.45F);
-                    player.playSound(SoundEvents.BEACON_ACTIVATE, 0.45F, 1.85F);
-                } else {
-                    // Turning R OFF immediately cancels charging, firing, and absorption
+                if (accelMode || userWantsBoost) {
+                    clawAimMode = false;
                     leftHoldTicks = 0;
                     clawChargeTicks = 0;
                     clawFiringActive = false;
                     clawAbsorbing = false;
-                    player.playSound(SoundEvents.PISTON_CONTRACT, 0.85F, 1.25F);
+                    player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.75F, 0.70F);
+                } else {
+                    clawAimMode = !clawAimMode;
+                    if (clawAimMode) {
+                        player.playSound(SoundEvents.PISTON_EXTEND, 0.85F, 1.45F);
+                        player.playSound(SoundEvents.BEACON_ACTIVATE, 0.45F, 1.85F);
+                    } else {
+                        // Turning R OFF immediately cancels charging, firing, and absorption
+                        leftHoldTicks = 0;
+                        clawChargeTicks = 0;
+                        clawFiringActive = false;
+                        clawAbsorbing = false;
+                        player.playSound(SoundEvents.PISTON_CONTRACT, 0.85F, 1.25F);
+                    }
                 }
+            }
+            if (accelMode || userWantsBoost) {
+                clawAimMode = false;
             }
             prevRPressed = rCurrentlyDown;
 
@@ -566,6 +578,13 @@ public class ClientEvents {
                     userWantsBoost = !userWantsBoost;
                     accelMode = userWantsBoost;
                     if (userWantsBoost) {
+                        if (clawAimMode) {
+                            clawAimMode = false;
+                            leftHoldTicks = 0;
+                            clawChargeTicks = 0;
+                            clawFiringActive = false;
+                            clawAbsorbing = false;
+                        }
                         player.playSound(SoundEvents.BEACON_ACTIVATE, 0.75F, 1.65F);
                     } else {
                         player.playSound(SoundEvents.BEACON_DEACTIVATE, 0.75F, 1.20F);

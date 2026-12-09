@@ -86,7 +86,8 @@ public class CoreHudOverlay {
             guiGraphics.fill(divX, extraInnerY, divX + 1, extraInnerY + innerH, 0x88090B10);
         }
         int extraPct = Mth.clamp(Math.round(targetExtraRatio * 100.0F), 0, 100);
-        drawCenteredLabel(guiGraphics, mc, "추가 에너지 " + extraPct + "%", baseX + bodyW / 2, extraY + 5, 0xFFE3F2FD);
+        String extraText = (targetExtraRatio > 0.01F) ? ("출력증폭 " + extraPct + "%") : ("추가 에너지 " + extraPct + "%");
+        drawCenteredLabel(guiGraphics, mc, extraText, baseX + bodyW / 2, extraY + 5, 0xFFE3F2FD);
 
         // =========================================================================
         // B) BOTTOM ORANGE BATTERY: "CORE"
@@ -125,7 +126,7 @@ public class CoreHudOverlay {
             }
 
             float remainSec = overheatTicks / 20.0F;
-            String label = String.format("OVERHEAT %.1fs", remainSec);
+            String label = String.format("GROGGY %.1fs", remainSec);
             drawCenteredLabel(guiGraphics, mc, label, coreX + bodyW / 2, coreY + 5, 0xFFFFCDD2);
         } else {
             int fillW = Math.round(innerMaxW * Mth.clamp(displayedRatio, 0.0F, 1.0F));
@@ -157,7 +158,7 @@ public class CoreHudOverlay {
             }
 
             int pct = Mth.clamp(Math.round(targetRatio * 100.0F), 0, 100);
-            String label = "CORE " + pct + "%";
+            String label = (targetExtraRatio > 0.01F) ? "CORE MAX+" : "CORE MAX";
             drawCenteredLabel(guiGraphics, mc, label, coreX + bodyW / 2, coreY + 5, 0xFFFFFFFF);
         }
 

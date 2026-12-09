@@ -57,7 +57,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         }
 
         boolean accelMode = false;
-        boolean overheated = false;
+        boolean groggy = false;
         float energyRatio = 1.0F;
         boolean clawAim = false;
         boolean clawCharging = false;
@@ -72,9 +72,9 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             playerUuid = player.getUUID();
             var data = player.getPersistentData();
             accelMode = data.getBoolean("astrotech_boost");
-            overheated = AstroFlightHandler.isCoreOverheated(player);
+            groggy = AstroFlightHandler.isCoreOverheated(player);
             energyRatio = AstroFlightHandler.getCoreEnergy(player) / AstroFlightHandler.CORE_MAX_ENERGY;
-            clawAim = data.getBoolean("astrotech_claw_aim");
+            clawAim = !groggy && data.getBoolean("astrotech_claw_aim");
             clawCharging = clawAim && data.getBoolean("astrotech_claw_charging");
             chargeTicks = data.getInt("astrotech_claw_charge_ticks");
             clawFiring = clawAim && data.getBoolean("astrotech_claw_firing");
@@ -95,25 +95,25 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         CoreGeoBone frontCore = this.getAnimationProcessor().getBone("front_core_spinner");
         if (frontCore != null) {
             float speed;
-            if (overheated) {
-                speed = 0.45F;
+            if (groggy) {
+                speed = 0.35F;
             } else if (accelMode) {
                 speed = 4.5F + 5.5F * energyRatio;
             } else {
-                speed = 1.1F + 1.9F * energyRatio;
+                speed = 1.4F + 1.8F * energyRatio;
             }
             frontCore.setRotZ((float) ((elapsedSec * speed) % twoPi));
         }
 
         CoreGeoBone backEnergy = this.getAnimationProcessor().getBone("back_orange_energy");
         if (backEnergy != null) {
-            float speed = overheated ? 1.1F : (accelMode ? 8.0F : 2.2F);
+            float speed = groggy ? 0.8F : (accelMode ? 8.0F : 2.2F);
             backEnergy.setRotZ(-(float) ((elapsedSec * speed) % twoPi));
         }
 
         CoreGeoBone backLines = this.getAnimationProcessor().getBone("back_energy_lines");
         if (backLines != null) {
-            float speed = overheated ? 1.4F : (accelMode ? 11.5F : 3.2F);
+            float speed = groggy ? 1.0F : (accelMode ? 11.5F : 3.2F);
             backLines.setRotZ((float) ((elapsedSec * speed) % twoPi));
         }
 
@@ -121,15 +121,15 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         Arm3BendState leftState = LEFT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3BendState());
 
         animateClean3BendArm("right", -1, rightState, nowNano, elapsedSec, twoPi,
-                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, headPitchRad, yawTrackRad);
+                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, groggy, headPitchRad, yawTrackRad);
         animateClean3BendArm("left", 1, leftState, nowNano, elapsedSec, twoPi,
-                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, headPitchRad, yawTrackRad);
+                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, groggy, headPitchRad, yawTrackRad);
     }
 
     private void animateClean3BendArm(String side, int sign, Arm3BendState st,
                                       long nowNano, double elapsedSec, float twoPi,
                                       boolean clawAim, boolean clawCharging, int chargeTicks,
-                                      boolean clawFiring, boolean clawAbsorbing,
+                                      boolean clawFiring, boolean clawAbsorbing, boolean groggy,
                                       float headPitchRad, float yawTrackRad) {
         CoreGeoBone joint1 = this.getAnimationProcessor().getBone(side + "_detainer_joint1");
         CoreGeoBone joint2 = this.getAnimationProcessor().getBone(side + "_detainer_joint2");
@@ -143,18 +143,15 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         st.lastNano = nowNano;
         float blend = 1.0F - (float) Math.exp(-11.0F * dt);
 
-        // 3-Bend Silhouette + Outward Curve from Backpack:
-        // Joint 1 flares outward (-sign * 25 deg Z) & backward (+26 deg X),
-        // Joint 2 curves smoothly upward (+sign * 13 deg Z) & forward (-62 deg X),
-        // Joint 3 angles slightly down-forward (+22 deg X),
-        // WristLevel restores exact horizontal & vertical orientation (+14 deg X, +sign * 12 deg Z).
+        // Outward Curve from Backpack when viewed from behind (3rd-person back):
+        // +sign * Z flares outward away from spine; -sign * Z on joint2 & wristLevel curves smoothly back upright!
         float baseJ1X = 26.0F * Mth.DEG_TO_RAD;
-        float baseJ1Z = -sign * 25.0F * Mth.DEG_TO_RAD;
+        float baseJ1Z = sign * 26.0F * Mth.DEG_TO_RAD;
         float baseJ2X = -62.0F * Mth.DEG_TO_RAD;
-        float baseJ2Z = sign * 13.0F * Mth.DEG_TO_RAD;
+        float baseJ2Z = -sign * 14.0F * Mth.DEG_TO_RAD;
         float baseJ3X = 22.0F * Mth.DEG_TO_RAD;
         float baseLvlX = 14.0F * Mth.DEG_TO_RAD;
-        float baseLvlZ = sign * 12.0F * Mth.DEG_TO_RAD;
+        float baseLvlZ = -sign * 12.0F * Mth.DEG_TO_RAD;
 
         float targetJ1X, targetJ1Y, targetJ1Z;
         float targetJ2X, targetJ2Y, targetJ2Z;
@@ -163,8 +160,22 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         float targetWristYaw;
         float spinAngularVel;
 
-        if (!clawAim) {
-            // R OFF: Curved outward from backpack with wide spacing between arms, ZERO rotation
+        if (groggy) {
+            // Groggy state (frontal core hit): arms droop limp behind backpack
+            targetJ1X = 38.0F * Mth.DEG_TO_RAD;
+            targetJ1Y = 0.0F;
+            targetJ1Z = sign * 30.0F * Mth.DEG_TO_RAD;
+            targetJ2X = -48.0F * Mth.DEG_TO_RAD;
+            targetJ2Y = 0.0F;
+            targetJ2Z = -sign * 16.0F * Mth.DEG_TO_RAD;
+            targetJ3X = 35.0F * Mth.DEG_TO_RAD;
+            targetJ3Y = 0.0F;
+            targetLvlX = 10.0F * Mth.DEG_TO_RAD;
+            targetLvlZ = -sign * 14.0F * Mth.DEG_TO_RAD;
+            targetWristYaw = 0.0F;
+            spinAngularVel = 0.0F;
+        } else if (!clawAim) {
+            // R OFF: Curved outward from backpack when viewed from behind, ZERO rotation
             targetJ1X = baseJ1X;
             targetJ1Y = 0.0F;
             targetJ1Z = baseJ1Z;
@@ -180,22 +191,20 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
             // Lowered to half-arm height (Y ~ 18.2), locked in front of the body,
-            // and both "ㄷ" grippers turned INWARD toward each other (-sign * 90 deg Y)
-            // so their jaws face each other ("⊏" + "⊐") to form a closed SQUARE ("□")!
+            // and both "ㄷ" grippers turned INWARD toward each other (-sign * 90 deg Y) to form a closed SQUARE ("□")!
             targetJ1X = -79.0F * Mth.DEG_TO_RAD;
             targetJ1Y = 0.0F;
-            targetJ1Z = -sign * 10.0F * Mth.DEG_TO_RAD;
+            targetJ1Z = sign * 10.0F * Mth.DEG_TO_RAD;
             targetJ2X = -20.0F * Mth.DEG_TO_RAD;
             targetJ2Y = 0.0F;
-            targetJ2Z = sign * 4.0F * Mth.DEG_TO_RAD;
+            targetJ2Z = -sign * 4.0F * Mth.DEG_TO_RAD;
             targetJ3X = 20.0F * Mth.DEG_TO_RAD;
             targetJ3Y = 0.0F;
             targetLvlX = 79.0F * Mth.DEG_TO_RAD;
-            targetLvlZ = sign * 6.0F * Mth.DEG_TO_RAD;
-            targetWristYaw = -sign * ((float) (Math.PI * 0.5)); // Inward +/-90 deg -> Facing jaws form a closed Square!
+            targetLvlZ = -sign * 6.0F * Mth.DEG_TO_RAD;
+            targetWristYaw = -sign * ((float) (Math.PI * 0.5));
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
-            // R ON + Firing twin continuous laser beams: tracks left/right & up/down gaze
             float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.016F;
             targetJ1X = baseJ1X - headPitchRad * 0.30F + jitter;
             targetJ1Y = yawTrackRad * 0.58F;
@@ -210,7 +219,6 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetWristYaw = 0.0F;
             spinAngularVel = 14.0F * -sign;
         } else if (clawCharging) {
-            // R ON + Left-Click 2.0s Charging: tracks left/right & up/down gaze & spins rapidly
             float chargeRatio = Mth.clamp(chargeTicks / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS, 0.0F, 1.0F);
             targetJ1X = baseJ1X - headPitchRad * 0.30F;
             targetJ1Y = yawTrackRad * 0.58F;
@@ -269,7 +277,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             st.wristYaw = Mth.lerp(blend, st.wristYaw, targetWristYaw);
         }
 
-        if (clawAbsorbing) {
+        if (clawAbsorbing || groggy) {
             float diff = Mth.wrapDegrees((0.0F - st.wristRoll) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
             st.wristRoll += diff * blend;
         } else if (Math.abs(spinAngularVel) > 0.001F) {

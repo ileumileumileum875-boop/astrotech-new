@@ -164,7 +164,8 @@ public class DetainerArmAndLaserRenderer {
                 ));
                 Vec3 actualEnd = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : rayEnd;
 
-                float beamPulse = 0.88F + 0.18F * (float) Math.sin(elapsedSec * 62.0);
+                boolean overcharged = AstroFlightHandler.getExtraEnergy(player) > 0.05F;
+                float beamPulse = (overcharged ? 1.25F : 0.88F) + 0.18F * (float) Math.sin(elapsedSec * 62.0);
                 renderVolumetricDetainerBeam(consumer, matrix, rightMuzzle, actualEnd, beamPulse);
                 renderVolumetricDetainerBeam(consumer, matrix, leftMuzzle, actualEnd, beamPulse);
             }
@@ -199,7 +200,8 @@ public class DetainerArmAndLaserRenderer {
             ));
             Vec3 actualEnd = blockHit.getType() != HitResult.Type.MISS ? blockHit.getLocation() : rayEnd;
 
-            float beamPulse = 0.88F + 0.18F * (float) Math.sin(elapsedSec * 62.0);
+            boolean overcharged = AstroFlightHandler.getExtraEnergy(player) > 0.05F;
+                float beamPulse = (overcharged ? 1.25F : 0.88F) + 0.18F * (float) Math.sin(elapsedSec * 62.0);
             renderVolumetricDetainerBeam(consumer, matrix, rightClawCenter, actualEnd, beamPulse);
             renderVolumetricDetainerBeam(consumer, matrix, leftClawCenter, actualEnd, beamPulse);
             renderGlowingEnergySphere(consumer, matrix, rightClawCenter, 0.20F * beamPulse, 1.0F, 0.85F, 0.25F, 0.95F);

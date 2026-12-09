@@ -388,32 +388,22 @@ public class ClientEvents {
                 clientHitAlertTicks--;
             }
 
-            // Smooth local prediction of core energy & 7.5s overheat lockout
+            // Infinite CORE Energy unless in 7.5s Groggy state; Extra Energy drains gently when overcharging!
             if (clientOverheatTicks > 0) {
                 clientOverheatTicks = Math.max(0, clientOverheatTicks - 1);
                 clientCoreEnergy = 0.0F;
                 userWantsBoost = false;
                 accelMode = false;
-            } else if (clientCoreEnergy <= 0.05F) {
-                enterLocalOverheat(player);
-            } else if (accelMode) {
-                float drain = (player.getAbilities().flying && player.getPersistentData().getBoolean("astrotech_was_moving"))
-                        ? AstroFlightHandler.DRAIN_WARP_MOVING_PER_TICK
-                        : AstroFlightHandler.DRAIN_WARP_HOVER_PER_TICK;
-                if (clientExtraEnergy > 0.0F) {
-                    float used = Math.min(clientExtraEnergy, drain);
-                    clientExtraEnergy -= used;
-                    drain -= used;
+                clawFiringActive = false;
+                clawChargeTicks = 0;
+                clawAbsorbing = false;
+            } else {
+                clientCoreEnergy = AstroFlightHandler.CORE_MAX_ENERGY;
+                if (clawFiringActive && clientExtraEnergy > 0.0F) {
+                    clientExtraEnergy = Math.max(0.0F, clientExtraEnergy - AstroFlightHandler.EXTRA_ENERGY_BEAM_DRAIN_PER_TICK);
+                } else if (accelMode && clientExtraEnergy > 0.0F) {
+                    clientExtraEnergy = Math.max(0.0F, clientExtraEnergy - AstroFlightHandler.EXTRA_ENERGY_BOOST_DRAIN_PER_TICK);
                 }
-                if (drain > 0.0F) {
-                    clientCoreEnergy = Math.max(0.0F, clientCoreEnergy - drain);
-                    if (clientCoreEnergy <= 0.05F) {
-                        enterLocalOverheat(player);
-                    }
-                }
-            } else if (clientCoreEnergy < AstroFlightHandler.CORE_MAX_ENERGY) {
-                clientCoreEnergy = Math.min(AstroFlightHandler.CORE_MAX_ENERGY,
-                        clientCoreEnergy + AstroFlightHandler.CORE_RECHARGE_PER_TICK);
             }
 
             var pData = player.getPersistentData();
@@ -473,7 +463,7 @@ public class ClientEvents {
             boolean isChargingNow = false;
             boolean isFiringNow = false;
 
-            if (!clawAimMode) {
+            if (!clawAimMode || clientOverheatTicks > 0) {
                 // R switch is OFF -> Laser firing and energy absorption are disabled!
                 clawAbsorbing = false;
                 leftHoldTicks = 0;

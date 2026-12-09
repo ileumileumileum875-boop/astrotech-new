@@ -60,7 +60,7 @@ public class BoostStatePacket {
                 boolean wasBoosting = data.getBoolean("astrotech_boost");
 
                 if (!overheated && wasBoosting && !msg.boosting && energy <= 0.25F) {
-                    AstroFlightHandler.triggerCoreOverheat(player);
+                    AstroFlightHandler.triggerCoreGroggy(player);
                     return;
                 }
 

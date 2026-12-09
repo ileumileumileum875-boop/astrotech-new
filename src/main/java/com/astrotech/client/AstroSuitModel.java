@@ -64,6 +64,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         int chargeTicks = 0;
         boolean clawFiring = false;
         boolean clawAbsorbing = false;
+        boolean braceGuard = false;
         float headPitchRad = 0.0F;
         float yawTrackRad = 0.0F;
         UUID playerUuid = new UUID(0L, 0L);
@@ -79,6 +80,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             chargeTicks = data.getInt("astrotech_claw_charge_ticks");
             clawFiring = clawAim && data.getBoolean("astrotech_claw_firing");
             clawAbsorbing = clawAim && data.getBoolean("astrotech_claw_absorbing");
+            braceGuard = !groggy && !accelMode && !clawFiring && !clawAbsorbing && AstroFlightHandler.isBraceGuarding(player);
 
             headPitchRad = Mth.clamp(player.getXRot(), -75.0F, 75.0F) * Mth.DEG_TO_RAD;
 
@@ -121,15 +123,15 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         Arm3BendState leftState = LEFT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3BendState());
 
         animateClean3BendArm("right", -1, rightState, nowNano, elapsedSec, twoPi,
-                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, groggy, headPitchRad, yawTrackRad);
+                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, braceGuard, groggy, headPitchRad, yawTrackRad);
         animateClean3BendArm("left", 1, leftState, nowNano, elapsedSec, twoPi,
-                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, groggy, headPitchRad, yawTrackRad);
+                clawAim, clawCharging, chargeTicks, clawFiring, clawAbsorbing, braceGuard, groggy, headPitchRad, yawTrackRad);
     }
 
     private void animateClean3BendArm(String side, int sign, Arm3BendState st,
                                       long nowNano, double elapsedSec, float twoPi,
                                       boolean clawAim, boolean clawCharging, int chargeTicks,
-                                      boolean clawFiring, boolean clawAbsorbing, boolean groggy,
+                                      boolean clawFiring, boolean clawAbsorbing, boolean braceGuard, boolean groggy,
                                       float headPitchRad, float yawTrackRad) {
         CoreGeoBone joint1 = this.getAnimationProcessor().getBone(side + "_detainer_joint1");
         CoreGeoBone joint2 = this.getAnimationProcessor().getBone(side + "_detainer_joint2");
@@ -175,6 +177,24 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetLvlY = 0.0F;
             targetLvlZ = -sign * 14.0F * Mth.DEG_TO_RAD;
             targetWristYaw = 0.0F;
+            spinAngularVel = 0.0F;
+        } else if (braceGuard) {
+            // Grounded Shift Brace Guard Stance:
+            // Both mechanical arms wrap around the outer shoulders and cross diagonally in front of the chest
+            // like an armored X-shield, reducing all incoming damage by 85%!
+            float layerOffset = (sign < 0) ? -3.0F : 3.0F;
+            targetJ1X = (-80.0F + layerOffset) * Mth.DEG_TO_RAD;
+            targetJ1Y = sign * 28.0F * Mth.DEG_TO_RAD;
+            targetJ1Z = 0.0F;
+            targetJ2X = -40.0F * Mth.DEG_TO_RAD;
+            targetJ2Y = -sign * 30.0F * Mth.DEG_TO_RAD;
+            targetJ2Z = 0.0F;
+            targetJ3X = -20.0F * Mth.DEG_TO_RAD;
+            targetJ3Y = -sign * 30.0F * Mth.DEG_TO_RAD;
+            targetLvlX = (30.0F - layerOffset) * Mth.DEG_TO_RAD;
+            targetLvlY = 0.0F;
+            targetLvlZ = 0.0F;
+            targetWristYaw = -sign * 20.0F * Mth.DEG_TO_RAD;
             spinAngularVel = 0.0F;
         } else if (!clawAim) {
             // R OFF: Curved outward from backpack when viewed from behind, ZERO rotation
@@ -287,7 +307,11 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             st.wristYaw = Mth.lerp(blend, st.wristYaw, targetWristYaw);
         }
 
-        if (clawAbsorbing || groggy) {
+        if (braceGuard) {
+            float targetGuardRoll = sign * 35.0F * Mth.DEG_TO_RAD;
+            float diff = Mth.wrapDegrees((targetGuardRoll - st.wristRoll) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
+            st.wristRoll += diff * blend;
+        } else if (clawAbsorbing || groggy) {
             float diff = Mth.wrapDegrees((0.0F - st.wristRoll) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
             st.wristRoll += diff * blend;
         } else if (Math.abs(spinAngularVel) > 0.001F) {

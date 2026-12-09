@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -79,6 +80,7 @@ public class AstroFlightHandler {
     public static final float CLAW_BEAM_OVERCHARGE_DAMAGE = 11.5F; // Boosted firepower when Extra Energy > 0
     public static final float EXTRA_ENERGY_BEAM_DRAIN_PER_TICK = 0.45F; // Drains Extra Energy when breaking blocks/overcharging
     public static final float EXTRA_ENERGY_BOOST_DRAIN_PER_TICK = 0.14F;
+    public static final float BRACE_GUARD_DAMAGE_MULTIPLIER = 0.15F;     // 85% damage reduction during grounded Shift Brace Guard
 
     private static final Map<UUID, Map<UUID, Long>> DETAINER_RAM_COOLDOWNS = new HashMap<>();
 
@@ -95,6 +97,31 @@ public class AstroFlightHandler {
 
     public static boolean isClawAbsorbing(Player player) {
         return isClawAimActive(player) && player.getPersistentData().getBoolean("astrotech_claw_absorbing");
+    }
+
+    /**
+     * Mechanical Arm Brace Guard Stance:
+     * Active ONLY when standing on the ground (not airborne/flying), holding Shift,
+     * with Alt warp boost OFF and not in Groggy state.
+     */
+    public static boolean isBraceGuarding(Player player) {
+        if (!isWearingSuit(player) || isCoreOverheated(player)) {
+            return false;
+        }
+        var data = player.getPersistentData();
+        if (data.getBoolean("astrotech_boost")) {
+            return false;
+        }
+        if (!player.onGround() || player.getAbilities().flying) {
+            return false;
+        }
+        if (!player.isShiftKeyDown()) {
+            return false;
+        }
+        if (data.getBoolean("astrotech_claw_firing") || data.getBoolean("astrotech_claw_absorbing")) {
+            return false;
+        }
+        return true;
     }
 
     @SubscribeEvent
@@ -219,6 +246,63 @@ public class AstroFlightHandler {
         level.sendParticles(ParticleTypes.LARGE_SMOKE, corePos.x, corePos.y, corePos.z, 18, 0.26, 0.26, 0.26, 0.04);
 
         syncCoreStateToClient(player, true);
+    }
+
+    /**
+     * Emergency Core Purge (R key during Groggy state):
+     * Consumes 100% of current Extra Energy ("추가 에너지") and reduces the Groggy cooldown
+     * by that exact percentage (e.g., 100% -> 0.0s immediate recovery, 75% -> 75% shorter cooldown).
+     */
+    public static void performEmergencyCorePurge(ServerPlayer player) {
+        if (player == null || !isWearingSuit(player) || !isCoreOverheated(player)) {
+            return;
+        }
+        float extra = getExtraEnergy(player);
+        if (extra <= 0.05F) {
+            return;
+        }
+
+        float extraRatio = Mth.clamp(extra / EXTRA_MAX_ENERGY, 0.0F, 1.0F);
+        int curTicks = getCoreOverheatTicks(player);
+        int nextTicks = (extraRatio >= 0.995F)
+                ? 0
+                : Math.max(0, Math.round(curTicks * (1.0F - extraRatio)));
+
+        var data = player.getPersistentData();
+        data.putFloat("astrotech_extra_energy", 0.0F);
+        data.putInt("astrotech_core_overheat", nextTicks);
+        data.putBoolean("astrotech_claw_aim", false);
+        data.putBoolean("astrotech_claw_charging", false);
+        data.putInt("astrotech_claw_charge_ticks", 0);
+        data.putBoolean("astrotech_claw_firing", false);
+        data.putBoolean("astrotech_claw_absorbing", false);
+
+        player.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
+        player.removeEffect(MobEffects.WEAKNESS);
+
+        ServerLevel level = player.serverLevel();
+        Vec3 corePos = getExactCoreCenter(player, 1.0F);
+
+        if (nextTicks <= 0) {
+            data.putFloat("astrotech_core_energy", CORE_MAX_ENERGY);
+            level.playSound(null, corePos.x, corePos.y, corePos.z,
+                    SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 1.25F, 1.65F);
+            level.playSound(null, corePos.x, corePos.y, corePos.z,
+                    SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 1.05F, 1.45F);
+            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                    ? ModParticles.ASTRO_SPARK.get()
+                    : ParticleTypes.FLAME;
+            level.sendParticles(spark, corePos.x, corePos.y, corePos.z, 26, 0.32, 0.32, 0.32, 0.20);
+            level.sendParticles(ParticleTypes.CLOUD, corePos.x, corePos.y, corePos.z, 14, 0.25, 0.25, 0.25, 0.08);
+            syncCoreStateToClient(player, false);
+        } else {
+            player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, nextTicks, 1, false, false, true));
+            player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, nextTicks, 0, false, false, true));
+            level.playSound(null, corePos.x, corePos.y, corePos.z,
+                    SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 1.10F, 1.55F);
+            level.sendParticles(ParticleTypes.CLOUD, corePos.x, corePos.y, corePos.z, 12, 0.22, 0.22, 0.22, 0.06);
+            syncCoreStateToClient(player, true);
+        }
     }
 
     /**
@@ -457,9 +541,32 @@ public class AstroFlightHandler {
         if (!isWearingSuit(player)) return;
 
         float dmg = event.getAmount();
-        if (dmg < 1.5F) return;
+        if (dmg <= 0.0F) return;
 
         DamageSource source = event.getSource();
+
+        // Grounded Shift Brace Guard Stance: reduces ALL incoming damage by 85% and shields the chest core!
+        if (isBraceGuarding(player) && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            event.setAmount(dmg * BRACE_GUARD_DAMAGE_MULTIPLIER);
+
+            ServerLevel level = player.serverLevel();
+            float bodyYawRad = player.yBodyRot * Mth.DEG_TO_RAD;
+            Vec3 bodyForward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
+            Vec3 guardPos = getExactCoreCenter(player, 1.0F).add(bodyForward.scale(0.32));
+
+            level.playSound(null, guardPos.x, guardPos.y, guardPos.z,
+                    SoundEvents.SHIELD_BLOCK, SoundSource.PLAYERS, 1.15F, 1.25F);
+            level.playSound(null, guardPos.x, guardPos.y, guardPos.z,
+                    SoundEvents.ANVIL_LAND, SoundSource.PLAYERS, 0.45F, 1.75F);
+
+            ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
+                    ? ModParticles.ASTRO_SPARK.get()
+                    : ParticleTypes.FLAME;
+            level.sendParticles(spark, guardPos.x, guardPos.y, guardPos.z, 14, 0.28, 0.28, 0.28, 0.16);
+            return;
+        }
+
+        if (dmg < 1.5F) return;
         Vec3 sourcePos = source.getSourcePosition();
         if (sourcePos == null) {
             Entity attacker = source.getDirectEntity() != null ? source.getDirectEntity() : source.getEntity();
@@ -532,6 +639,8 @@ public class AstroFlightHandler {
             boolean groggy = isCoreOverheated(player);
             boolean accelMode = !groggy && player.getPersistentData().getBoolean("astrotech_boost");
             boolean ctrlSprint = player.getPersistentData().getBoolean("astrotech_ctrl");
+            boolean braceGuard = isBraceGuarding(player);
+            player.getPersistentData().putBoolean("astrotech_brace_guard", braceGuard);
 
             if (groggy) {
                 player.getPersistentData().putBoolean("astrotech_boost", false);
@@ -581,6 +690,7 @@ public class AstroFlightHandler {
                 player.getPersistentData().putInt("astrotech_claw_charge_ticks", 0);
                 player.getPersistentData().putBoolean("astrotech_claw_firing", false);
                 player.getPersistentData().putBoolean("astrotech_claw_absorbing", false);
+                player.getPersistentData().putBoolean("astrotech_brace_guard", false);
                 DETAINER_RAM_COOLDOWNS.remove(player.getUUID());
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();

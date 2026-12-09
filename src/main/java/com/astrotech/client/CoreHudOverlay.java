@@ -181,12 +181,13 @@ public class CoreHudOverlay {
         }
 
         // =========================================================================
-        // C) MECHANICAL ARM STATUS BADGE NEXT TO BATTERY UI: "기계팔 ON" / "기계팔 OFF"
+        // C) MECHANICAL ARM STATUS BADGE NEXT TO BATTERY UI: "가드 태세" / "기계팔 ON" / "기계팔 OFF"
         // =========================================================================
-        int badgeBorder = clawAim ? 0xFFFF9800 : 0xFF4A5364;
-        int badgeBg = clawAim ? 0xEE1F1307 : 0xEE0D1017;
-        int badgeTextColor = clawAim ? 0xFFFFD54F : 0xFF9AA5B8;
-        String armStatusText = clawAim ? "기계팔 ON" : "기계팔 OFF";
+        boolean braceGuard = !overheated && !accelMode && mc.player.getPersistentData().getBoolean("astrotech_brace_guard");
+        int badgeBorder = braceGuard ? 0xFF40C4FF : (clawAim ? 0xFFFF9800 : 0xFF4A5364);
+        int badgeBg = braceGuard ? 0xEE0A1C2E : (clawAim ? 0xEE1F1307 : 0xEE0D1017);
+        int badgeTextColor = braceGuard ? 0xFFE1F5FE : (clawAim ? 0xFFFFD54F : 0xFF9AA5B8);
+        String armStatusText = braceGuard ? "가드 태세" : (clawAim ? "기계팔 ON" : "기계팔 OFF");
 
         guiGraphics.fill(badgeX - 1, badgeY - 1, badgeX + badgeW + 1, badgeY + badgeH + 1, 0xCC090B10);
         guiGraphics.fill(badgeX, badgeY, badgeX + badgeW, badgeY + badgeH, badgeBorder);
@@ -200,7 +201,11 @@ public class CoreHudOverlay {
         int cx = screenWidth / 2;
         int cy = (screenHeight / 2) + 14;
 
-        if (clawCharging) {
+        if (overheated && targetExtraRatio > 0.01F) {
+            int purgePct = Mth.clamp(Math.round(targetExtraRatio * 100.0F), 1, 100);
+            int purgeColor = (mc.player.tickCount % 6 < 3) ? 0xFF40C4FF : 0xFFE1F5FE;
+            drawCenteredLabel(guiGraphics, mc, "[R] 방열 해제 -" + purgePct + "%", cx, cy, purgeColor);
+        } else if (clawCharging) {
             int chargeTicks = mc.player.getPersistentData().getInt("astrotech_claw_charge_ticks");
             float chargeRatio = Mth.clamp(
                     (chargeTicks + partialTick) / (float) AstroFlightHandler.CLAW_CHARGE_REQUIRED_TICKS,

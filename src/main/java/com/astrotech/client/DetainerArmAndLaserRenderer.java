@@ -52,6 +52,7 @@ public class DetainerArmAndLaserRenderer {
     private static class FpArmSmoothState {
         float lowerMix = 0.0F;
         float gripperTurnMix = 0.0F;
+        float guardMix = 0.0F;
         float yawOffset = 0.0F;
         float pitchOffset = 0.0F;
         float rollAngle = 0.0F;
@@ -116,17 +117,18 @@ public class DetainerArmAndLaserRenderer {
             var pData = mc.player.getPersistentData();
             boolean groggy = AstroFlightHandler.isCoreOverheated(mc.player);
             boolean aimMode = !groggy && !pData.getBoolean("astrotech_boost") && pData.getBoolean("astrotech_claw_aim");
-            if (aimMode) {
-                boolean charging = pData.getBoolean("astrotech_claw_charging");
-                int chargeTicks = pData.getInt("astrotech_claw_charge_ticks");
-                boolean firing = pData.getBoolean("astrotech_claw_firing");
-                boolean absorbing = pData.getBoolean("astrotech_claw_absorbing");
+            boolean charging = aimMode && pData.getBoolean("astrotech_claw_charging");
+            int chargeTicks = pData.getInt("astrotech_claw_charge_ticks");
+            boolean firing = aimMode && pData.getBoolean("astrotech_claw_firing");
+            boolean absorbing = aimMode && pData.getBoolean("astrotech_claw_absorbing");
+            boolean braceGuard = !groggy && !firing && !absorbing && AstroFlightHandler.isBraceGuarding(mc.player);
 
+            if (aimMode || braceGuard) {
                 poseStack.pushPose();
                 poseStack.translate(-camPos.x, -camPos.y, -camPos.z);
                 VertexConsumer solidConsumer = bufferSource.getBuffer(RenderType.entityCutoutNoCull(SUIT_TEXTURE));
                 renderHighDetailFirstPersonArms(solidConsumer, poseStack.last(), mc.player, partialTicks,
-                        elapsedSec, charging, chargeTicks, firing, absorbing);
+                        elapsedSec, charging, chargeTicks, firing, absorbing, braceGuard);
                 poseStack.popPose();
                 bufferSource.endBatch(RenderType.entityCutoutNoCull(SUIT_TEXTURE));
             }
@@ -176,7 +178,7 @@ public class DetainerArmAndLaserRenderer {
     private static void renderHighDetailFirstPersonArms(VertexConsumer consumer, PoseStack.Pose pose,
                                                       Player player, float partialTicks,
                                                       double elapsedSec, boolean charging,
-                                                      int chargeTicks, boolean firing, boolean absorbing) {
+                                                      int chargeTicks, boolean firing, boolean absorbing, boolean braceGuard) {
         long nowNano = System.nanoTime();
 
         double px = Mth.lerp(partialTicks, player.xo, player.getX());
@@ -219,23 +221,30 @@ public class DetainerArmAndLaserRenderer {
 
             float targetLower = absorbing ? 1.0F : 0.0F;
             float targetGripperTurn = absorbing ? Mth.clamp((st.lowerMix - 0.25F) / 0.75F, 0.0F, 1.0F) : 0.0F;
-            float targetYawOff = absorbing ? 0.0F : Mth.clamp(-yawRate * 0.20F, -0.12F, 0.12F);
-            float targetPitchOff = absorbing ? 0.0F : Mth.clamp(-pitchVal * 0.07F, -0.08F, 0.08F);
+            float targetGuard = braceGuard ? 1.0F : 0.0F;
+            float targetYawOff = (absorbing || braceGuard) ? 0.0F : Mth.clamp(-yawRate * 0.20F, -0.12F, 0.12F);
+            float targetPitchOff = (absorbing || braceGuard) ? 0.0F : Mth.clamp(-pitchVal * 0.07F, -0.08F, 0.08F);
 
             if (!st.initialized) {
                 st.lowerMix = targetLower;
                 st.gripperTurnMix = targetGripperTurn;
+                st.guardMix = targetGuard;
                 st.yawOffset = targetYawOff;
                 st.pitchOffset = targetPitchOff;
                 st.initialized = true;
             } else {
                 st.lowerMix = Mth.lerp(smooth, st.lowerMix, targetLower);
                 st.gripperTurnMix = Mth.lerp(smooth, st.gripperTurnMix, targetGripperTurn);
+                st.guardMix = Mth.lerp(smooth, st.guardMix, targetGuard);
                 st.yawOffset = Mth.lerp(smooth, st.yawOffset, targetYawOff);
                 st.pitchOffset = Mth.lerp(smooth, st.pitchOffset, targetPitchOff);
             }
 
-            if (absorbing) {
+            if (braceGuard) {
+                float targetRoll = sideSign * 0.55F;
+                float diff = Mth.wrapDegrees((targetRoll - st.rollAngle) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
+                st.rollAngle += diff * smooth;
+            } else if (absorbing) {
                 float diff = Mth.wrapDegrees((0.0F - st.rollAngle) * Mth.RAD_TO_DEG) * Mth.DEG_TO_RAD;
                 st.rollAngle += diff * smooth;
             } else {
@@ -250,10 +259,11 @@ public class DetainerArmAndLaserRenderer {
                 breathY += (float) Math.cos(elapsedSec * 68.0) * 0.005F;
             }
 
-            // Strictly FIXED horizontal spacing (`outDist = 0.96` constant!) so left/right arms never shift laterally!
-            double outDist = 0.96 + st.yawOffset + breathX;
-            double fwdDist = Mth.lerp(st.lowerMix, 1.02, 1.06);
-            double yOff = Mth.lerp(st.lowerMix, -0.06, -0.14) + st.pitchOffset + breathY;
+            // Fixed horizontal spacing for normal & absorption; crossed inward guard frame when holding Shift on ground!
+            double baseOut = Mth.lerp(st.guardMix, 0.96, 0.28);
+            double outDist = baseOut + st.yawOffset + breathX;
+            double fwdDist = Mth.lerp(st.lowerMix, 1.02, 1.06) - st.guardMix * (sideSign < 0 ? 0.14 : 0.04);
+            double yOff = Mth.lerp(st.lowerMix, -0.06, -0.14) - st.guardMix * 0.16 + st.pitchOffset + breathY;
 
             // Joint 3 (Wrist Hub Center)
             Vec3 wristPos = new Vec3(px, py, pz)
@@ -320,7 +330,11 @@ public class DetainerArmAndLaserRenderer {
             // 3) Joint 3: Multi-tiered Rotary Wrist Hub + Exact 3rd-person "ㄷ" Claw Gripper!
             Vec3 normalGripDir = look;
             Vec3 inwardGripDir = lookRight.scale(-sideSign);
-            Vec3 gripDir = normalGripDir.lerp(inwardGripDir, st.gripperTurnMix).normalize();
+            Vec3 guardGripDir = look.scale(0.55).add(lookRight.scale(-sideSign * 0.80)).add(lookUp.scale(0.22)).normalize();
+            Vec3 gripDir = normalGripDir
+                    .lerp(inwardGripDir, st.gripperTurnMix)
+                    .lerp(guardGripDir, st.guardMix)
+                    .normalize();
 
             Vec3 gripUp = lookUp.subtract(gripDir.scale(lookUp.dot(gripDir)));
             if (gripUp.lengthSqr() < 1.0E-5) {

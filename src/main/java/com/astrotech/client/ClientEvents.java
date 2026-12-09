@@ -6,6 +6,7 @@ import com.astrotech.init.ModEntities;
 import com.astrotech.init.ModParticles;
 import com.astrotech.network.BoostStatePacket;
 import com.astrotech.network.ClawStatePacket;
+import com.astrotech.network.EmergencyPurgePacket;
 import com.astrotech.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -381,6 +382,7 @@ public class ClientEvents {
                 d.putInt("astrotech_claw_charge_ticks", 0);
                 d.putBoolean("astrotech_claw_firing", false);
                 d.putBoolean("astrotech_claw_absorbing", false);
+                d.putBoolean("astrotech_brace_guard", false);
                 return;
             }
 
@@ -442,9 +444,36 @@ public class ClientEvents {
             boolean ctrlJustPressed = ctrlCurrentlyDown && !prevCtrlPressed;
             boolean rJustPressed = rCurrentlyDown && !prevRPressed;
 
-            // R key ON/OFF Master Switch for Detainer Mechanical Arms (disabled while Alt boost is active!)
+            // R key: Emergency Core Purge during Groggy state, OR Master Switch for Detainer Mechanical Arms
             if (rJustPressed) {
-                if (accelMode || userWantsBoost) {
+                if (clientOverheatTicks > 0) {
+                    clawAimMode = false;
+                    leftHoldTicks = 0;
+                    clawChargeTicks = 0;
+                    clawFiringActive = false;
+                    clawAbsorbing = false;
+                    if (clientExtraEnergy > 0.05F) {
+                        float extraRatio = Mth.clamp(clientExtraEnergy / AstroFlightHandler.EXTRA_MAX_ENERGY, 0.0F, 1.0F);
+                        int nextTicks = (extraRatio >= 0.995F)
+                                ? 0
+                                : Math.max(0, Math.round(clientOverheatTicks * (1.0F - extraRatio)));
+                        clientExtraEnergy = 0.0F;
+                        clientOverheatTicks = nextTicks;
+                        if (nextTicks <= 0) {
+                            clientCoreEnergy = AstroFlightHandler.CORE_MAX_ENERGY;
+                            player.playSound(SoundEvents.BEACON_ACTIVATE, 0.95F, 1.65F);
+                        }
+                        player.playSound(SoundEvents.FIRE_EXTINGUISH, 0.95F, 1.50F);
+                        if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
+                            try {
+                                ModNetwork.CHANNEL.sendToServer(new EmergencyPurgePacket());
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    } else {
+                        player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.80F, 0.65F);
+                    }
+                } else if (accelMode || userWantsBoost) {
                     clawAimMode = false;
                     leftHoldTicks = 0;
                     clawChargeTicks = 0;
@@ -539,11 +568,22 @@ public class ClientEvents {
                 }
             }
 
+            boolean shiftDown = (mc.screen == null && mc.options.keyShift.isDown()) || player.isShiftKeyDown();
+            boolean braceGuardNow = clientOverheatTicks == 0
+                    && !accelMode
+                    && !userWantsBoost
+                    && player.onGround()
+                    && !player.getAbilities().flying
+                    && shiftDown
+                    && !isFiringNow
+                    && !clawAbsorbing;
+
             pData.putBoolean("astrotech_claw_aim", clawAimMode);
             pData.putBoolean("astrotech_claw_charging", isChargingNow);
             pData.putInt("astrotech_claw_charge_ticks", clawChargeTicks);
             pData.putBoolean("astrotech_claw_firing", isFiringNow);
             pData.putBoolean("astrotech_claw_absorbing", clawAbsorbing);
+            pData.putBoolean("astrotech_brace_guard", braceGuardNow);
 
             if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
                 boolean clawChanged = (clawAimMode != lastSyncedClawAim)

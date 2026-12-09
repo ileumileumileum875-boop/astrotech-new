@@ -190,20 +190,20 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Wide separation between left & right mechanical arms (P4 at X = +/-13.38, Z = -9.97, Y = 18.20)
-            // with both "ㄷ" grippers turned strictly INWARD (+sign * 122 deg Y -> jaw_fwd = (-sign, 0, 0))
-            // so their jaws face each other ("⊏" + "⊐") with a wide gap (jaw tips at X = +/-8.18) to form a true SQUARE ("□")!
-            targetJ1X = -79.0F * Mth.DEG_TO_RAD;
-            targetJ1Y = -sign * 32.0F * Mth.DEG_TO_RAD;
-            targetJ1Z = 0.0F;
-            targetJ2X = -20.0F * Mth.DEG_TO_RAD;
+            // Lower smoothly along the shoulder/arm line without bending/twisting the 3 arm joints,
+            // and turn ONLY the gripper joint (wristRoll) inward to form the square ("□") capture frame!
+            float lowerPitch = -24.0F * Mth.DEG_TO_RAD;
+            targetJ1X = lowerPitch;
+            targetJ1Y = 0.0F;
+            targetJ1Z = baseJ1Z;
+            targetJ2X = baseJ2X;
             targetJ2Y = 0.0F;
-            targetJ2Z = 0.0F;
-            targetJ3X = 20.0F * Mth.DEG_TO_RAD;
+            targetJ2Z = baseJ2Z;
+            targetJ3X = baseJ3X;
             targetJ3Y = 0.0F;
-            targetLvlX = 79.0F * Mth.DEG_TO_RAD;
-            targetLvlZ = 0.0F;
-            targetWristYaw = sign * 122.0F * Mth.DEG_TO_RAD;
+            targetLvlX = baseLvlX - lowerPitch;
+            targetLvlZ = baseLvlZ;
+            targetWristYaw = -sign * 90.0F * Mth.DEG_TO_RAD;
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
             float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.016F;

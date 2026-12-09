@@ -193,11 +193,11 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Flare outward along the outer sides of the player's arms (P2 at X = +/-11.5, P4 at X = +/-12.3, Y = 15.35)
-            // so the arms NEVER cross in front of the chest, and turn ONLY the gripper joint inward
-            // (sign * 120 deg Y -> exact +/-90 deg facing) to frame a wide, centered SQUARE ("□") over the chest!
+            // Keep exact Y height (15.35) unchanged, flare left/right arms outward (+sign * 34 deg Y)
+            // so both wrist hubs spread wide apart (X = +/-13.1), and turn ONLY the gripper joint inward
+            // (+sign * 56 deg Y -> exact +/-90 deg inward facing) to form a spacious SQUARE ("□")!
             targetJ1X = -90.0F * Mth.DEG_TO_RAD;
-            targetJ1Y = -sign * 30.0F * Mth.DEG_TO_RAD;
+            targetJ1Y = sign * 34.0F * Mth.DEG_TO_RAD;
             targetJ1Z = 0.0F;
             targetJ2X = -22.0F * Mth.DEG_TO_RAD;
             targetJ2Y = 0.0F;
@@ -207,7 +207,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetLvlX = 90.0F * Mth.DEG_TO_RAD;
             targetLvlY = 0.0F;
             targetLvlZ = 0.0F;
-            targetWristYaw = sign * 120.0F * Mth.DEG_TO_RAD;
+            targetWristYaw = -sign * 124.0F * Mth.DEG_TO_RAD;
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
             float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.016F;

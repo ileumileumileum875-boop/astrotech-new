@@ -33,7 +33,8 @@ public class CoreHudOverlay {
         int overheatTicks = ClientEvents.ForgeBusEvents.getClientOverheatTicks();
         boolean hitFlash = ClientEvents.ForgeBusEvents.isClientCoreHitFlash();
         boolean accelMode = mc.player.getPersistentData().getBoolean("astrotech_boost");
-        boolean absorbing = mc.player.getPersistentData().getBoolean("astrotech_claw_absorbing");
+        boolean clawAim = !overheated && mc.player.getPersistentData().getBoolean("astrotech_claw_aim");
+        boolean absorbing = clawAim && mc.player.getPersistentData().getBoolean("astrotech_claw_absorbing");
 
         if (overheated) {
             displayedRatio = 0.0F;
@@ -48,9 +49,27 @@ public class CoreHudOverlay {
         int capW = 4;
         int capH = 8;
 
-        int baseX = Math.min(screenWidth - bodyW - capW - 8, (screenWidth / 2) + 100);
+        int badgeW = 58;
+        int badgeH = 18;
+        int totalRightWidth = bodyW + capW + 6 + badgeW;
+
+        int baseX;
+        int badgeX;
+        int badgeY;
         int coreY = screenHeight - 23;
         int extraY = coreY - bodyH - 4; // Blue Extra Energy battery stacked directly ABOVE CORE battery
+
+        if ((screenWidth / 2) + 100 + totalRightWidth <= screenWidth - 4) {
+            // Place battery to the right of hotbar and "기계팔 ON/OFF" badge directly to the right of the battery UI
+            baseX = (screenWidth / 2) + 100;
+            badgeX = baseX + bodyW + capW + 6;
+            badgeY = coreY;
+        } else {
+            // Compact screen fallback: keep battery right-aligned and place badge directly above top battery
+            baseX = Math.max((screenWidth / 2) + 94, screenWidth - bodyW - capW - 6);
+            badgeX = baseX;
+            badgeY = extraY - badgeH - 3;
+        }
 
         int coreX = baseX;
         if (hitFlash || (overheated && overheatTicks > AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS - 15)) {
@@ -59,7 +78,7 @@ public class CoreHudOverlay {
         }
 
         // =========================================================================
-        // A) TOP BLUE BATTERY: "추가 에너지" (Extra Absorbed Energy)
+        // A) TOP BLUE BATTERY: "추가 에너지" / "출력증폭" (Extra Absorbed Energy)
         // =========================================================================
         int extraFrameColor = absorbing ? 0xFF40C4FF : (targetExtraRatio > 0.01F ? 0xFF2196F3 : 0xFF3E4C63);
         guiGraphics.fill(baseX - 1, extraY - 1, baseX + bodyW + 1, extraY + bodyH + 1, 0xCC090B10);
@@ -157,16 +176,30 @@ public class CoreHudOverlay {
                 guiGraphics.fill(divX, innerY, divX + 1, innerY + innerH, 0x88090B10);
             }
 
-            int pct = Mth.clamp(Math.round(targetRatio * 100.0F), 0, 100);
             String label = (targetExtraRatio > 0.01F) ? "CORE MAX+" : "CORE MAX";
             drawCenteredLabel(guiGraphics, mc, label, coreX + bodyW / 2, coreY + 5, 0xFFFFFFFF);
         }
 
         // =========================================================================
-        // C) CENTER-SCREEN LASER CHARGING INDICATOR: "- 차징중 -"
+        // C) MECHANICAL ARM STATUS BADGE NEXT TO BATTERY UI: "기계팔 ON" / "기계팔 OFF"
         // =========================================================================
-        boolean clawAim = mc.player.getPersistentData().getBoolean("astrotech_claw_aim");
+        int badgeBorder = clawAim ? 0xFFFF9800 : 0xFF4A5364;
+        int badgeBg = clawAim ? 0xEE1F1307 : 0xEE0D1017;
+        int badgeTextColor = clawAim ? 0xFFFFD54F : 0xFF9AA5B8;
+        String armStatusText = clawAim ? "기계팔 ON" : "기계팔 OFF";
+
+        guiGraphics.fill(badgeX - 1, badgeY - 1, badgeX + badgeW + 1, badgeY + badgeH + 1, 0xCC090B10);
+        guiGraphics.fill(badgeX, badgeY, badgeX + badgeW, badgeY + badgeH, badgeBorder);
+        guiGraphics.fill(badgeX + 2, badgeY + 2, badgeX + badgeW - 2, badgeY + badgeH - 2, badgeBg);
+        drawCenteredLabel(guiGraphics, mc, armStatusText, badgeX + badgeW / 2, badgeY + 5, badgeTextColor);
+
+        // =========================================================================
+        // D) CENTER-SCREEN LASER CHARGING ("- 차징중 -") & ABSORPTION ("- 흡수중 -")
+        // =========================================================================
         boolean clawCharging = clawAim && mc.player.getPersistentData().getBoolean("astrotech_claw_charging");
+        int cx = screenWidth / 2;
+        int cy = (screenHeight / 2) + 14;
+
         if (clawCharging) {
             int chargeTicks = mc.player.getPersistentData().getInt("astrotech_claw_charge_ticks");
             float chargeRatio = Mth.clamp(
@@ -174,14 +207,9 @@ public class CoreHudOverlay {
                     0.0F, 1.0F
             );
 
-            int cx = screenWidth / 2;
-            int cy = (screenHeight / 2) + 14;
-
-            // Blinking fiery orange/gold "- 차징중 -" text right below crosshair
             int textColor = (mc.player.tickCount % 4 < 2) ? 0xFFFFB300 : 0xFFFFF59D;
             drawCenteredLabel(guiGraphics, mc, "- 차징중 -", cx, cy, textColor);
 
-            // Sleek progress bar underneath "- 차징중 -"
             int barW = 64;
             int barH = 4;
             int bx = cx - barW / 2;
@@ -192,6 +220,21 @@ public class CoreHudOverlay {
             if (filled > 0) {
                 guiGraphics.fill(bx, by, bx + filled, by + barH, 0xFFFF6D00);
                 guiGraphics.fill(bx, by, bx + filled, by + 1, 0xFFFFE082);
+            }
+        } else if (absorbing) {
+            int absorbColor = (mc.player.tickCount % 4 < 2) ? 0xFF40C4FF : 0xFFE1F5FE;
+            drawCenteredLabel(guiGraphics, mc, "- 흡수중 -", cx, cy, absorbColor);
+
+            int barW = 64;
+            int barH = 4;
+            int bx = cx - barW / 2;
+            int by = cy + 11;
+            guiGraphics.fill(bx - 1, by - 1, bx + barW + 1, by + barH + 1, 0xCC090B10);
+            guiGraphics.fill(bx, by, bx + barW, by + barH, 0xAA0B1D33);
+            int filled = Math.round(barW * Mth.clamp(displayedExtraRatio, 0.0F, 1.0F));
+            if (filled > 0) {
+                guiGraphics.fill(bx, by, bx + filled, by + barH, 0xFF2196F3);
+                guiGraphics.fill(bx, by, bx + filled, by + 1, 0xFF82B1FF);
             }
         }
     };

@@ -203,7 +203,7 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             targetJ3Y = 0.0F;
             targetLvlX = 79.0F * Mth.DEG_TO_RAD;
             targetLvlZ = 0.0F;
-            targetWristYaw = sign * 110.0F * Mth.DEG_TO_RAD;
+            targetWristYaw = -sign * 110.0F * Mth.DEG_TO_RAD;
             spinAngularVel = 0.0F;
         } else if (clawFiring) {
             float jitter = (float) Math.sin(elapsedSec * 55.0 + sign) * 0.016F;

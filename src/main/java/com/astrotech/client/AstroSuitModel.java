@@ -193,20 +193,20 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
             spinAngularVel = 0.0F;
         } else if (clawAbsorbing) {
             // R ON + Right-Click Hold:
-            // Keep backpack base left/right alignment (targetJ1Y = 0), flare outward to the outer mid-side
-            // of both player arms at chest-core height (Y ~ 18.6, Z ~ -5.6), and articulate all 3 joints
-            // smoothly so the grippers bend 90 deg inward and form a centered SQUARE ("□") right over the chest!
-            targetJ1X = -84.0F * Mth.DEG_TO_RAD;
+            // Keep left/right Z-angles (baseJ1Z, baseJ2Z, baseLvlZ) and Y-angles (0) strictly UNCHANGED
+            // so left/right arm width never shifts! Lower only in height (X-pitch) to chest center (Y ~ 18.4)
+            // and turn ONLY the gripper joint (wristRoll) 90 deg inward to match the 1st-person square ("□")!
+            targetJ1X = -78.0F * Mth.DEG_TO_RAD;
             targetJ1Y = 0.0F;
-            targetJ1Z = sign * 38.0F * Mth.DEG_TO_RAD;
-            targetJ2X = -40.0F * Mth.DEG_TO_RAD;
+            targetJ1Z = baseJ1Z;
+            targetJ2X = -38.0F * Mth.DEG_TO_RAD;
             targetJ2Y = 0.0F;
-            targetJ2Z = sign * -19.0F * Mth.DEG_TO_RAD;
-            targetJ3X = -4.0F * Mth.DEG_TO_RAD;
+            targetJ2Z = baseJ2Z;
+            targetJ3X = -10.0F * Mth.DEG_TO_RAD;
             targetJ3Y = 0.0F;
-            targetLvlX = 127.36F * Mth.DEG_TO_RAD;
-            targetLvlY = sign * 17.73F * Mth.DEG_TO_RAD;
-            targetLvlZ = sign * 36.46F * Mth.DEG_TO_RAD;
+            targetLvlX = 126.0F * Mth.DEG_TO_RAD;
+            targetLvlY = 0.0F;
+            targetLvlZ = baseLvlZ;
             targetWristYaw = sign * 90.0F * Mth.DEG_TO_RAD;
             spinAngularVel = 0.0F;
         } else if (clawFiring) {

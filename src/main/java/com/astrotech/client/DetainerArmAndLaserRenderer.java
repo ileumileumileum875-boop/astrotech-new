@@ -166,9 +166,12 @@ public class DetainerArmAndLaserRenderer {
     }
 
     /**
-     * Renders the 1st-person Detainer mechanical arms with the exact same "ㄷ" gripper silhouette
-     * and proportions as the 3rd-person model (vertical back struts, long horizontal jaw arms,
-     * wide dark emitter discs, and inward-facing glowing orange emitter pads with wide spacing).
+     * Renders the 1st-person Detainer mechanical arms matching the approved concept sketch and 3rd-person model:
+     * - Heavy armored hydraulic forearms with dual parallel silver piston rods, end caps, and collar clamps
+     * - Multi-layered rotary wrist hub with outward horizontal stabilizer prong
+     * - Large C-shaped ("ㄷ") claw grippers with circular emitter discs and inner glowing orange cores
+     * - Fixed left/right width during Right-Click absorption while lowering smoothly and turning ONLY
+     *   the gripper joint 90 degrees inward to frame a clean square ("□") around the center crosshair.
      */
     private static void renderHighDetailFirstPersonArms(VertexConsumer consumer, PoseStack.Pose pose,
                                                       Player player, float partialTicks,
@@ -199,7 +202,7 @@ public class DetainerArmAndLaserRenderer {
 
         int fullLight = LightTexture.FULL_BRIGHT;
 
-        // Exact texture UV coordinates matching astro_suit.geo.json (128x128):
+        // Exact texture UV coordinates from astro_suit.png (128x128):
         float uDark = 2.0F / 128.0F, vDark = 26.0F / 128.0F;     // dark_metal
         float uSteel = 30.0F / 128.0F, vSteel = 26.0F / 128.0F;   // metal
         float uRod = 91.0F / 128.0F, vRod = 25.0F / 128.0F;       // steel_rod
@@ -215,9 +218,9 @@ public class DetainerArmAndLaserRenderer {
             float smooth = 1.0F - (float) Math.exp(-16.0F * dt);
 
             float targetLower = absorbing ? 1.0F : 0.0F;
-            float targetGripperTurn = absorbing ? Mth.clamp((st.lowerMix - 0.30F) / 0.70F, 0.0F, 1.0F) : 0.0F;
-            float targetYawOff = absorbing ? 0.0F : Mth.clamp(-yawRate * 0.22F, -0.14F, 0.14F);
-            float targetPitchOff = absorbing ? 0.0F : Mth.clamp(-pitchVal * 0.08F, -0.09F, 0.09F);
+            float targetGripperTurn = absorbing ? Mth.clamp((st.lowerMix - 0.25F) / 0.75F, 0.0F, 1.0F) : 0.0F;
+            float targetYawOff = absorbing ? 0.0F : Mth.clamp(-yawRate * 0.20F, -0.12F, 0.12F);
+            float targetPitchOff = absorbing ? 0.0F : Mth.clamp(-pitchVal * 0.07F, -0.08F, 0.08F);
 
             if (!st.initialized) {
                 st.lowerMix = targetLower;
@@ -247,19 +250,10 @@ public class DetainerArmAndLaserRenderer {
                 breathY += (float) Math.cos(elapsedSec * 68.0) * 0.005F;
             }
 
-            // Wide horizontal spacing so the 2 "ㄷ" grippers have a clear, wide gap between them
-            // both in R-ON mode and when turned inward into the Square ("□") absorption frame!
-            double normalOut = 0.96;
-            double absorbOut = 0.94;
-            double outDist = Mth.lerp(st.lowerMix, normalOut, absorbOut) + st.yawOffset + breathX;
-
-            double normalFwd = 1.02;
-            double absorbFwd = 1.08;
-            double fwdDist = Mth.lerp(st.lowerMix, normalFwd, absorbFwd);
-
-            double normalY = -0.08;
-            double absorbY = -0.22;
-            double yOff = Mth.lerp(st.lowerMix, normalY, absorbY) + st.pitchOffset + breathY;
+            // Strictly FIXED horizontal spacing (`outDist = 0.96` constant!) so left/right arms never shift laterally!
+            double outDist = 0.96 + st.yawOffset + breathX;
+            double fwdDist = Mth.lerp(st.lowerMix, 1.02, 1.06);
+            double yOff = Mth.lerp(st.lowerMix, -0.06, -0.14) + st.pitchOffset + breathY;
 
             // Joint 3 (Wrist Hub Center)
             Vec3 wristPos = new Vec3(px, py, pz)
@@ -267,15 +261,15 @@ public class DetainerArmAndLaserRenderer {
                     .add(lookRight.scale(sideSign * outDist))
                     .add(lookUp.scale(yOff));
 
-            // Joint 2 & Joint 1 along the shoulder/arm line
-            Vec3 armAxisBack = look.scale(-0.76)
-                    .add(lookRight.scale(sideSign * 0.56))
-                    .add(lookUp.scale(0.14 * (1.0 - st.lowerMix) - 0.06 * st.lowerMix))
+            // Joint 2 & Joint 1 angled down toward the lower-left and lower-right corners of the screen
+            Vec3 armAxisBack = look.scale(-0.70)
+                    .add(lookRight.scale(sideSign * 0.62))
+                    .add(lookUp.scale(-0.26))
                     .normalize();
 
-            Vec3 joint2Pos = wristPos.add(armAxisBack.scale(0.42));
-            Vec3 joint1Pos = joint2Pos.add(armAxisBack.scale(0.42));
-            Vec3 shoulderRoot = joint1Pos.add(armAxisBack.scale(0.36));
+            Vec3 joint2Pos = wristPos.add(armAxisBack.scale(0.46));
+            Vec3 joint1Pos = joint2Pos.add(armAxisBack.scale(0.44));
+            Vec3 shoulderRoot = joint1Pos.add(armAxisBack.scale(0.42));
 
             Vec3 armForwardDir = wristPos.subtract(joint2Pos).normalize();
             Vec3 armUp = armForwardDir.cross(lookRight.scale(-sideSign));
@@ -286,44 +280,44 @@ public class DetainerArmAndLaserRenderer {
             }
             Vec3 armSide = armForwardDir.cross(armUp).normalize();
 
-            // 1) Joint 1 -> Joint 2: Upper armored boom & dorsal fin
-            drawTexturedBox(consumer, pose, shoulderRoot, joint1Pos, armUp, armSide, 0.068F, 0.064F, uDark, vDark, 0.78F, fullLight);
-            drawTexturedBox(consumer, pose, joint1Pos, joint2Pos, armUp, armSide, 0.060F, 0.056F, uSteel, vSteel, 0.86F, fullLight);
+            // 1) Joint 1 -> Joint 2: Heavy stepped dark-gunmetal rear armor housing & side plates
+            drawTexturedBox(consumer, pose, shoulderRoot, joint1Pos, armUp, armSide, 0.084F, 0.078F, uDark, vDark, 0.74F, fullLight);
+            drawTexturedBox(consumer, pose, joint1Pos, joint2Pos, armUp, armSide, 0.074F, 0.068F, uSteel, vSteel, 0.84F, fullLight);
 
-            Vec3 finStart = shoulderRoot.lerp(joint2Pos, 0.25).add(armUp.scale(0.064));
-            Vec3 finEnd = shoulderRoot.lerp(joint2Pos, 0.78).add(armUp.scale(0.110));
-            drawTexturedBox(consumer, pose, finStart, finEnd, armUp, armSide, 0.015F, 0.022F, uSteel, vSteel, 0.94F, fullLight);
+            // Chamfered side armor cheek plates on rear housing
+            Vec3 cheekStart = shoulderRoot.lerp(joint2Pos, 0.15);
+            Vec3 cheekEnd = shoulderRoot.lerp(joint2Pos, 0.85);
+            drawTexturedBox(consumer, pose, cheekStart.add(armSide.scale(0.078)), cheekEnd.add(armSide.scale(0.068)),
+                    armUp, armSide, 0.016F, 0.048F, uDark, vDark, 0.88F, fullLight);
+            drawTexturedBox(consumer, pose, cheekStart.subtract(armSide.scale(0.078)), cheekEnd.subtract(armSide.scale(0.068)),
+                    armUp, armSide, 0.016F, 0.048F, uDark, vDark, 0.88F, fullLight);
 
-            // Joint 2 elbow drum collar
-            drawTexturedBox(consumer, pose, joint2Pos.subtract(armForwardDir.scale(0.032)), joint2Pos.add(armForwardDir.scale(0.032)),
-                    armUp, armSide, 0.078F, 0.074F, uDark, vDark, 0.88F, fullLight);
+            // Joint 2 heavy elbow drum collar
+            drawTexturedBox(consumer, pose, joint2Pos.subtract(armForwardDir.scale(0.038)), joint2Pos.add(armForwardDir.scale(0.038)),
+                    armUp, armSide, 0.086F, 0.082F, uDark, vDark, 0.88F, fullLight);
 
             // 2) Joint 2 -> Joint 3: Segmented hydraulic barrel + dual parallel silver piston rods + 2 collar clamps
-            Vec3 forearmStart = joint2Pos.add(armForwardDir.scale(0.032));
-            Vec3 forearmEnd = wristPos.subtract(armForwardDir.scale(0.052));
+            Vec3 forearmStart = joint2Pos.add(armForwardDir.scale(0.038));
+            Vec3 forearmEnd = wristPos.subtract(armForwardDir.scale(0.062));
 
-            drawTexturedBox(consumer, pose, forearmStart, forearmEnd, armUp, armSide, 0.044F, 0.044F, uDark, vDark, 0.82F, fullLight);
+            drawTexturedBox(consumer, pose, forearmStart, forearmEnd, armUp, armSide, 0.048F, 0.048F, uDark, vDark, 0.80F, fullLight);
 
-            Vec3 rodTopS = forearmStart.add(armUp.scale(0.056));
-            Vec3 rodTopE = forearmEnd.add(armUp.scale(0.056));
-            Vec3 rodBotS = forearmStart.subtract(armUp.scale(0.056));
-            Vec3 rodBotE = forearmEnd.subtract(armUp.scale(0.056));
-            drawTexturedBox(consumer, pose, rodTopS, rodTopE, armUp, armSide, 0.018F, 0.015F, uRod, vRod, 1.05F, fullLight);
-            drawTexturedBox(consumer, pose, rodBotS, rodBotE, armUp, armSide, 0.018F, 0.015F, uRod, vRod, 1.05F, fullLight);
+            // Dual parallel silver hydraulic piston rods (top & bottom) + metallic end bushings
+            Vec3 rodTopS = forearmStart.add(armUp.scale(0.062));
+            Vec3 rodTopE = forearmEnd.add(armUp.scale(0.062));
+            Vec3 rodBotS = forearmStart.subtract(armUp.scale(0.062));
+            Vec3 rodBotE = forearmEnd.subtract(armUp.scale(0.062));
+            drawTexturedBox(consumer, pose, rodTopS, rodTopE, armUp, armSide, 0.020F, 0.017F, uRod, vRod, 1.08F, fullLight);
+            drawTexturedBox(consumer, pose, rodBotS, rodBotE, armUp, armSide, 0.020F, 0.017F, uRod, vRod, 1.08F, fullLight);
 
-            for (double tClamp : new double[]{0.32, 0.70}) {
+            // Two heavy hydraulic collar clamps along the forearm
+            for (double tClamp : new double[]{0.34, 0.72}) {
                 Vec3 cCenter = forearmStart.lerp(forearmEnd, tClamp);
-                drawTexturedBox(consumer, pose, cCenter.subtract(armForwardDir.scale(0.022)), cCenter.add(armForwardDir.scale(0.022)),
-                        armUp, armSide, 0.072F, 0.068F, uSteel, vSteel, 0.92F, fullLight);
+                drawTexturedBox(consumer, pose, cCenter.subtract(armForwardDir.scale(0.026)), cCenter.add(armForwardDir.scale(0.026)),
+                        armUp, armSide, 0.078F, 0.074F, uSteel, vSteel, 0.92F, fullLight);
             }
 
-            // 3) Joint 3: Exact 3rd-person "ㄷ" Claw Gripper Geometry!
-            //    - Central rotary wrist hub block (dark_metal, proportional to [3.2, 3.4, 3.0])
-            //    - Tall upper & lower vertical jaw struts (metal, proportional to [2.2, 4.8, 2.0])
-            //    - Long upper & lower forward horizontal jaw arms (metal, proportional to [2.2, 1.5, 4.4])
-            //    - Wide circular emitter discs at the ends (dark_metal, proportional to [4.2, 1.1, 4.2])
-            //    - Glowing copper-orange emitter cores on the INNER facing surfaces (copper_glow, proportional to [2.4, 0.9, 2.4])
-            //    - Outer side stabilizer prong (metal, proportional to [4.6, 1.4, 1.8])
+            // 3) Joint 3: Multi-tiered Rotary Wrist Hub + Exact 3rd-person "ㄷ" Claw Gripper!
             Vec3 normalGripDir = look;
             Vec3 inwardGripDir = lookRight.scale(-sideSign);
             Vec3 gripDir = normalGripDir.lerp(inwardGripDir, st.gripperTurnMix).normalize();
@@ -341,70 +335,76 @@ public class DetainerArmAndLaserRenderer {
             Vec3 rotUp = gripUp.scale(cosR).add(gripSide.scale(sinR)).normalize();
             Vec3 rotSide = gripSide.scale(cosR).subtract(gripUp.scale(sinR)).normalize();
 
-            // Unit scale `s = 0.036` blocks per geo unit so every proportion matches `wrist_roll` 1:1!
-            double s = 0.048;
+            double s = 0.050;
 
-            // Central wrist hub block ([3.2, 3.4, 3.0] -> half-extents 1.6s, 1.7s, 1.5s)
-            Vec3 hubBack = wristPos.subtract(gripDir.scale(1.5 * s));
-            Vec3 hubFront = wristPos.add(gripDir.scale(1.5 * s));
+            // Multi-layered rotary wrist hub + metallic bearing collar ring
+            Vec3 hubBack = wristPos.subtract(gripDir.scale(1.8 * s));
+            Vec3 hubFront = wristPos.add(gripDir.scale(1.6 * s));
             drawTexturedBox(consumer, pose, hubBack, hubFront, rotUp, rotSide,
-                    (float) (1.6 * s), (float) (1.7 * s), uDark, vDark, 0.90F, fullLight);
+                    (float) (1.75 * s), (float) (1.85 * s), uDark, vDark, 0.88F, fullLight);
+            drawTexturedBox(consumer, pose, wristPos.subtract(gripDir.scale(0.9 * s)), wristPos.add(gripDir.scale(0.5 * s)),
+                    rotUp, rotSide, (float) (2.05 * s), (float) (2.15 * s), uSteel, vSteel, 0.94F, fullLight);
 
-            // Outer side stabilizer prong ([4.6, 1.4, 1.8] protruding outward from wrist hub)
-            Vec3 prongStart = wristPos.add(rotSide.scale(sideSign * 1.4 * s)).add(gripDir.scale(0.3 * s));
-            Vec3 prongEnd = prongStart.add(rotSide.scale(sideSign * 3.8 * s));
+            // Outer horizontal stabilizer prong extending cleanly outward from the rotary hub
+            Vec3 prongStart = wristPos.add(rotSide.scale(sideSign * 1.6 * s)).subtract(gripDir.scale(0.2 * s));
+            Vec3 prongEnd = prongStart.add(rotSide.scale(sideSign * 4.2 * s));
             drawTexturedBox(consumer, pose, prongStart, prongEnd, rotUp, gripDir,
-                    (float) (0.9 * s), (float) (0.7 * s), uSteel, vSteel, 0.95F, fullLight);
+                    (float) (0.95 * s), (float) (0.72 * s), uSteel, vSteel, 0.96F, fullLight);
 
-            // Wide vertical opening of the "ㄷ" gripper (expands slightly during charging)
-            double verticalSpan = (5.6 + 0.8 * chargeRatio) * s;
-            double jawForwardLen = 4.6 * s;
+            double verticalSpan = (5.8 + 0.8 * chargeRatio) * s;
+            double jawForwardLen = 5.0 * s;
 
             // --- UPPER HALF OF "ㄷ" ---
-            // Vertical strut ([2.2, 4.8, 2.0]) rising straight up from wrist hub
-            Vec3 topStrutStart = wristPos.add(rotUp.scale(1.2 * s));
+            Vec3 topStrutStart = wristPos.add(rotUp.scale(1.3 * s));
             Vec3 topStrutEnd = wristPos.add(rotUp.scale(verticalSpan));
             drawTexturedBox(consumer, pose, topStrutStart, topStrutEnd, gripDir, rotSide,
-                    (float) (1.1 * s), (float) (1.0 * s), uSteel, vSteel, 0.94F, fullLight);
+                    (float) (1.15 * s), (float) (1.05 * s), uSteel, vSteel, 0.94F, fullLight);
 
-            // Upper forward horizontal arm ([2.2, 1.5, 4.4]) extending straight forward along gripDir
-            Vec3 topArmStart = topStrutEnd.subtract(rotUp.scale(0.65 * s)).subtract(gripDir.scale(0.8 * s));
+            // Chamfered elbow joint block at upper corner of "ㄷ"
+            drawTexturedBox(consumer, pose, topStrutEnd.subtract(rotUp.scale(0.9 * s)).subtract(gripDir.scale(1.1 * s)),
+                    topStrutEnd.add(rotUp.scale(0.3 * s)).add(gripDir.scale(0.6 * s)),
+                    rotUp, rotSide, (float) (1.28 * s), (float) (1.18 * s), uDark, vDark, 0.86F, fullLight);
+
+            Vec3 topArmStart = topStrutEnd.subtract(rotUp.scale(0.65 * s)).subtract(gripDir.scale(0.7 * s));
             Vec3 topArmEnd = topArmStart.add(gripDir.scale(jawForwardLen));
             drawTexturedBox(consumer, pose, topArmStart, topArmEnd, rotUp, rotSide,
-                    (float) (1.1 * s), (float) (0.75 * s), uSteel, vSteel, 0.96F, fullLight);
+                    (float) (1.12 * s), (float) (0.76 * s), uSteel, vSteel, 0.96F, fullLight);
 
-            // Upper wide dark emitter disc ([4.2, 1.1, 4.2]) at the front end of the upper horizontal jaw
-            Vec3 topDiscCenter = topArmEnd.subtract(gripDir.scale(1.4 * s)).subtract(rotUp.scale(0.2 * s));
-            drawTexturedBox(consumer, pose, topDiscCenter.subtract(gripDir.scale(2.1 * s)), topDiscCenter.add(gripDir.scale(2.1 * s)),
-                    rotUp, rotSide, (float) (2.1 * s), (float) (0.55 * s), uDark, vDark, 0.88F, fullLight);
+            // Upper wide circular emitter disc ([4.4, 1.1, 4.4])
+            Vec3 topDiscCenter = topArmEnd.subtract(gripDir.scale(1.3 * s)).subtract(rotUp.scale(0.2 * s));
+            drawTexturedBox(consumer, pose, topDiscCenter.subtract(gripDir.scale(2.2 * s)), topDiscCenter.add(gripDir.scale(2.2 * s)),
+                    rotUp, rotSide, (float) (2.2 * s), (float) (0.56 * s), uDark, vDark, 0.86F, fullLight);
 
-            // Upper glowing copper-orange emitter core ([2.4, 0.9, 2.4]) on the INNER (bottom) face of the upper disc!
-            Vec3 topCoreCenter = topDiscCenter.subtract(rotUp.scale(0.75 * s));
-            drawTexturedBox(consumer, pose, topCoreCenter.subtract(gripDir.scale(1.2 * s)), topCoreCenter.add(gripDir.scale(1.2 * s)),
-                    rotUp, rotSide, (float) (1.2 * s), (float) (0.45 * s), uCore, vCore, 1.18F, fullLight);
+            // Upper glowing copper-orange emitter core on INNER (bottom) face of upper disc
+            Vec3 topCoreCenter = topDiscCenter.subtract(rotUp.scale(0.76 * s));
+            drawTexturedBox(consumer, pose, topCoreCenter.subtract(gripDir.scale(1.25 * s)), topCoreCenter.add(gripDir.scale(1.25 * s)),
+                    rotUp, rotSide, (float) (1.25 * s), (float) (0.46 * s), uCore, vCore, 1.20F, fullLight);
 
             // --- LOWER HALF OF "ㄷ" ---
-            // Vertical strut ([2.2, 4.8, 2.0]) dropping straight down from wrist hub
-            Vec3 botStrutStart = wristPos.subtract(rotUp.scale(1.2 * s));
+            Vec3 botStrutStart = wristPos.subtract(rotUp.scale(1.3 * s));
             Vec3 botStrutEnd = wristPos.subtract(rotUp.scale(verticalSpan));
             drawTexturedBox(consumer, pose, botStrutStart, botStrutEnd, gripDir, rotSide,
-                    (float) (1.1 * s), (float) (1.0 * s), uSteel, vSteel, 0.94F, fullLight);
+                    (float) (1.15 * s), (float) (1.05 * s), uSteel, vSteel, 0.94F, fullLight);
 
-            // Lower forward horizontal arm ([2.2, 1.5, 4.4]) extending straight forward along gripDir
-            Vec3 botArmStart = botStrutEnd.add(rotUp.scale(0.65 * s)).subtract(gripDir.scale(0.8 * s));
+            // Chamfered elbow joint block at lower corner of "ㄷ"
+            drawTexturedBox(consumer, pose, botStrutEnd.subtract(rotUp.scale(0.3 * s)).subtract(gripDir.scale(1.1 * s)),
+                    botStrutEnd.add(rotUp.scale(0.9 * s)).add(gripDir.scale(0.6 * s)),
+                    rotUp, rotSide, (float) (1.28 * s), (float) (1.18 * s), uDark, vDark, 0.86F, fullLight);
+
+            Vec3 botArmStart = botStrutEnd.add(rotUp.scale(0.65 * s)).subtract(gripDir.scale(0.7 * s));
             Vec3 botArmEnd = botArmStart.add(gripDir.scale(jawForwardLen));
             drawTexturedBox(consumer, pose, botArmStart, botArmEnd, rotUp, rotSide,
-                    (float) (1.1 * s), (float) (0.75 * s), uSteel, vSteel, 0.96F, fullLight);
+                    (float) (1.12 * s), (float) (0.76 * s), uSteel, vSteel, 0.96F, fullLight);
 
-            // Lower wide dark emitter disc ([4.2, 1.1, 4.2]) at the front end of the lower horizontal jaw
-            Vec3 botDiscCenter = botArmEnd.subtract(gripDir.scale(1.4 * s)).add(rotUp.scale(0.2 * s));
-            drawTexturedBox(consumer, pose, botDiscCenter.subtract(gripDir.scale(2.1 * s)), botDiscCenter.add(gripDir.scale(2.1 * s)),
-                    rotUp, rotSide, (float) (2.1 * s), (float) (0.55 * s), uDark, vDark, 0.88F, fullLight);
+            // Lower wide circular emitter disc ([4.4, 1.1, 4.4])
+            Vec3 botDiscCenter = botArmEnd.subtract(gripDir.scale(1.3 * s)).add(rotUp.scale(0.2 * s));
+            drawTexturedBox(consumer, pose, botDiscCenter.subtract(gripDir.scale(2.2 * s)), botDiscCenter.add(gripDir.scale(2.2 * s)),
+                    rotUp, rotSide, (float) (2.2 * s), (float) (0.56 * s), uDark, vDark, 0.86F, fullLight);
 
-            // Lower glowing copper-orange emitter core ([2.4, 0.9, 2.4]) on the INNER (top) face of the lower disc!
-            Vec3 botCoreCenter = botDiscCenter.add(rotUp.scale(0.75 * s));
-            drawTexturedBox(consumer, pose, botCoreCenter.subtract(gripDir.scale(1.2 * s)), botCoreCenter.add(gripDir.scale(1.2 * s)),
-                    rotUp, rotSide, (float) (1.2 * s), (float) (0.45 * s), uCore, vCore, 1.18F, fullLight);
+            // Lower glowing copper-orange emitter core on INNER (top) face of lower disc
+            Vec3 botCoreCenter = botDiscCenter.add(rotUp.scale(0.76 * s));
+            drawTexturedBox(consumer, pose, botCoreCenter.subtract(gripDir.scale(1.25 * s)), botCoreCenter.add(gripDir.scale(1.25 * s)),
+                    rotUp, rotSide, (float) (1.25 * s), (float) (0.46 * s), uCore, vCore, 1.20F, fullLight);
         }
     }
 
@@ -494,12 +494,13 @@ public class DetainerArmAndLaserRenderer {
         }
         Vec3 lookUp = lookRight.cross(look).normalize();
 
-        // In 1st-person view: render 2 converging laser beams from the left & right mechanical arms when firing!
+        // In 1st-person view: render 2 converging laser beams when firing, or subtle emitter-to-emitter
+        // energy sparks inside each "ㄷ" claw when Right-Click absorbing!
         if (firstPersonLocal) {
             if (firing) {
                 Vec3 eyeStart = new Vec3(px, py + player.getEyeHeight(), pz);
-                Vec3 rightMuzzle = eyeStart.subtract(lookUp.scale(0.08)).add(lookRight.scale(0.96)).add(look.scale(1.02));
-                Vec3 leftMuzzle  = eyeStart.subtract(lookUp.scale(0.08)).subtract(lookRight.scale(0.96)).add(look.scale(1.02));
+                Vec3 rightMuzzle = eyeStart.subtract(lookUp.scale(0.06)).add(lookRight.scale(0.96)).add(look.scale(1.02));
+                Vec3 leftMuzzle  = eyeStart.subtract(lookUp.scale(0.06)).subtract(lookRight.scale(0.96)).add(look.scale(1.02));
                 Vec3 rayEnd = eyeStart.add(look.scale(52.0));
                 BlockHitResult blockHit = player.level().clip(new ClipContext(
                         eyeStart, rayEnd, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
@@ -513,10 +514,18 @@ public class DetainerArmAndLaserRenderer {
             }
             if (absorbing) {
                 Vec3 eyeStart = new Vec3(px, py + player.getEyeHeight(), pz);
-                Vec3 trapCenter = eyeStart.add(look.scale(1.08)).subtract(lookUp.scale(0.22));
-                float corePulse = 0.92F + 0.14F * (float) Math.sin(elapsedSec * 28.0);
-                renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.18F * corePulse, 0.15F, 0.72F, 1.0F, 0.45F);
-                renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.09F * corePulse, 0.72F, 0.95F, 1.0F, 0.78F);
+                for (int sideSign : new int[]{-1, 1}) {
+                    Vec3 emitterAxis = eyeStart
+                            .add(look.scale(1.06))
+                            .add(lookRight.scale(sideSign * 0.78))
+                            .subtract(lookUp.scale(0.14));
+                    Vec3 topEmitter = emitterAxis.add(lookUp.scale(0.24));
+                    Vec3 botEmitter = emitterAxis.subtract(lookUp.scale(0.24));
+                    float sparkPulse = 0.75F + 0.25F * (float) Math.sin(elapsedSec * 34.0 + sideSign);
+                    renderThickBeam(consumer, matrix, topEmitter, botEmitter, 0.014F * sparkPulse, 1.0F, 0.68F, 0.18F, 0.45F);
+                    renderGlowingEnergySphere(consumer, matrix, topEmitter.subtract(lookUp.scale(0.04)), 0.032F * sparkPulse, 1.0F, 0.72F, 0.20F, 0.65F);
+                    renderGlowingEnergySphere(consumer, matrix, botEmitter.add(lookUp.scale(0.04)), 0.032F * sparkPulse, 1.0F, 0.72F, 0.20F, 0.65F);
+                }
             }
             return;
         }
@@ -557,17 +566,17 @@ public class DetainerArmAndLaserRenderer {
             renderGlowingEnergySphere(consumer, matrix, leftClawCenter, 0.20F * beamPulse, 1.0F, 0.85F, 0.25F, 0.95F);
         }
 
-        // 3) Right-Click Energy Absorption core locked inside the wide square ("□") double-claw frame
+        // 3) Right-Click Energy Absorption core locked inside the chest-center square ("□") double-claw frame
         if (absorbing) {
             float bodyYaw = Mth.rotLerp(partialTicks, player.yBodyRotO, player.yBodyRot);
             float bodyYawRad = bodyYaw * Mth.DEG_TO_RAD;
             Vec3 bodyForward = new Vec3(-Mth.sin(bodyYawRad), 0.0, Mth.cos(bodyYawRad)).normalize();
 
-            Vec3 lowBase = new Vec3(px, py + (player.isCrouching() ? 0.96 : 1.16), pz);
+            Vec3 lowBase = new Vec3(px, py + (player.isCrouching() ? 0.95 : 1.15), pz);
             Vec3 trapCenter = lowBase.add(bodyForward.scale(0.42));
             float corePulse = 0.92F + 0.14F * (float) Math.sin(elapsedSec * 28.0);
-            renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.24F * corePulse, 0.15F, 0.62F, 1.0F, 0.55F);
-            renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.13F * corePulse, 0.72F, 0.92F, 1.0F, 0.90F);
+            renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.22F * corePulse, 0.15F, 0.62F, 1.0F, 0.50F);
+            renderGlowingEnergySphere(consumer, matrix, trapCenter, 0.12F * corePulse, 0.72F, 0.92F, 1.0F, 0.85F);
         }
     }
 

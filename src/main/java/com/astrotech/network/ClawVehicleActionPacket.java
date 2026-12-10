@@ -28,13 +28,11 @@ public class ClawVehicleActionPacket {
     public static void handle(ClawVehicleActionPacket msg, Supplier<NetworkEvent.Context> ctx) {
         ctx.get().enqueueWork(() -> {
             ServerPlayer player = ctx.get().getSender();
-            if (player != null && player.getVehicle() instanceof AstroDetainerClawVehicleEntity clawVehicle) {
+            if (player != null && player.getVehicle() instanceof AstroDetainerClawVehicleEntity) {
                 if (msg.action == ACTION_DISMOUNT_TILDE) {
                     player.getPersistentData().putBoolean("astrotech_tilde_dismount", true);
                     player.stopRiding();
                     player.getPersistentData().putBoolean("astrotech_tilde_dismount", false);
-                } else if (msg.action == ACTION_GRAB_OR_THROW) {
-                    clawVehicle.toggleGrabOrThrow(player);
                 }
             }
         });

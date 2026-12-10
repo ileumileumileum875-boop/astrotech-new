@@ -422,10 +422,10 @@ public class AstroFlightHandler {
         Vec3 eyeStart = player.getEyePosition();
         Vec3 rightStart;
         Vec3 leftStart;
-        if (player.getVehicle() instanceof AstroDetainerClawVehicleEntity clawVehicle) {
-            Vec3 clawMuzzle = clawVehicle.getClawMuzzlePos(1.0F);
-            rightStart = clawMuzzle.add(lookRight.scale(0.18));
-            leftStart  = clawMuzzle.subtract(lookRight.scale(0.18));
+        if (player.getVehicle() instanceof AstroDetainerClawVehicleEntity) {
+            Vec3 highBase = player.position().add(0.0, 2.35, 0.0);
+            rightStart = highBase.add(look.scale(0.95)).add(lookRight.scale(0.65));
+            leftStart  = highBase.add(look.scale(0.95)).subtract(lookRight.scale(0.65));
         } else {
             Vec3 highBase = player.position().add(0.0, player.isCrouching() ? 1.96 : 2.22, 0.0);
             rightStart = highBase.add(look.scale(0.64)).add(lookRight.scale(0.56));

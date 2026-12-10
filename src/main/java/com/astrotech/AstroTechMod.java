@@ -36,10 +36,12 @@ public class AstroTechMod {
             event.accept(ModItems.ASTRO_TOILET_SPAWN_EGG);
             event.accept(ModItems.ASTRO_DESTRUCTOR_SPAWN_EGG);
             event.accept(ModItems.ASTRO_CARRIER_SPAWN_EGG);
+            event.accept(ModItems.ASTRO_DETAINER_CLAW_SPAWN_EGG);
         } else if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) {
             event.accept(ModItems.ASTRO_TOILET_SPAWN_EGG);
             event.accept(ModItems.ASTRO_DESTRUCTOR_SPAWN_EGG);
             event.accept(ModItems.ASTRO_CARRIER_SPAWN_EGG);
+            event.accept(ModItems.ASTRO_DETAINER_CLAW_SPAWN_EGG);
         }
     }
 }

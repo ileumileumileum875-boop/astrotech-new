@@ -7,5 +7,7 @@
   "entity.astrotech.astro_destructor": "아스트로 파괴자",
   "entity.astrotech.astro_carrier": "아스트로 캐리어",
   "entity.astrotech.astro_laser": "아스트로 레이저",
-  "itemGroup.astrotech": "아스트로 테크"
+  "itemGroup.astrotech": "아스트로 테크",
+  "entity.astrotech.astro_detainer_claw": "아스트로 디테이너 기계팔",
+  "item.astrotech.astro_detainer_claw_spawn_egg": "아스트로 디테이너 기계팔 생성 알"
 }

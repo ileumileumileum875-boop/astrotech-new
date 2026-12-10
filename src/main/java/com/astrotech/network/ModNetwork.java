@@ -32,5 +32,7 @@ public class ModNetwork {
                 DetainerBeamPacket::encode, DetainerBeamPacket::decode, DetainerBeamPacket::handle);
         CHANNEL.registerMessage(id++, EmergencyPurgePacket.class,
                 EmergencyPurgePacket::encode, EmergencyPurgePacket::decode, EmergencyPurgePacket::handle);
+        CHANNEL.registerMessage(id++, ClawVehicleActionPacket.class,
+                ClawVehicleActionPacket::encode, ClawVehicleActionPacket::decode, ClawVehicleActionPacket::handle);
     }
 }

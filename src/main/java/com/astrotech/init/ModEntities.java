@@ -2,6 +2,7 @@ package com.astrotech.init;
 
 import com.astrotech.AstroTechMod;
 import com.astrotech.entity.AstroCarrierEntity;
+import com.astrotech.entity.AstroDetainerClawVehicleEntity;
 import com.astrotech.entity.AstroDestructorEntity;
 import com.astrotech.entity.AstroLaserEntity;
 import com.astrotech.entity.AstroToiletEntity;
@@ -43,6 +44,14 @@ public class ModEntities {
                     .updateInterval(2)
                     .build("astro_carrier"));
 
+    public static final RegistryObject<EntityType<AstroDetainerClawVehicleEntity>> ASTRO_DETAINER_CLAW =
+            ENTITIES.register("astro_detainer_claw", () -> EntityType.Builder.<AstroDetainerClawVehicleEntity>of(
+                            AstroDetainerClawVehicleEntity::new, MobCategory.MISC)
+                    .sized(2.1F, 2.2F)
+                    .clientTrackingRange(16)
+                    .updateInterval(1)
+                    .build("astro_detainer_claw"));
+
     public static final RegistryObject<EntityType<AstroLaserEntity>> ASTRO_LASER =
             ENTITIES.register("astro_laser", () -> EntityType.Builder.<AstroLaserEntity>of(
                             AstroLaserEntity::new, MobCategory.MISC)
@@ -56,5 +65,6 @@ public class ModEntities {
         event.put(ASTRO_TOILET.get(), AstroToiletEntity.createAttributes().build());
         event.put(ASTRO_DESTRUCTOR.get(), AstroDestructorEntity.createAttributes().build());
         event.put(ASTRO_CARRIER.get(), AstroCarrierEntity.createAttributes().build());
+        event.put(ASTRO_DETAINER_CLAW.get(), AstroDetainerClawVehicleEntity.createAttributes().build());
     }
 }

@@ -141,11 +141,11 @@ public class DetainerArmAndLaserRenderer {
 
         // 1) Render 2.0s Charging Sphere, Dual Continuous Firing Laser Beams (2 beams!), & Absorption Field
         for (Player player : mc.level.players()) {
-            if (!player.isAlive() || player.isSpectator() || !AstroFlightHandler.isWearingSuit(player)) {
+            if (!player.isAlive() || player.isSpectator() || !AstroFlightHandler.hasAstroSystemActive(player)) {
                 continue;
             }
             boolean isLocal = (player == mc.player);
-            renderPlayerDetainerEffects(consumer, matrix, player, partialTicks, elapsedSec, isLocal && isFirstPerson);
+            renderPlayerDetainerEffects(consumer, matrix, player, partialTicks, elapsedSec, isLocal && isFirstPerson && !AstroFlightHandler.isRidingDetainerClaw(player));
         }
 
         // 2) Render Remote Players' Dual Continuous Beams from synced state

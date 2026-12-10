@@ -21,7 +21,7 @@ public class CoreHudOverlay {
     public static final IGuiOverlay CORE_BATTERY_OVERLAY = (gui, guiGraphics, partialTick, screenWidth, screenHeight) -> {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.options.hideGui) return;
-        if (!AstroFlightHandler.isWearingSuit(mc.player)) {
+        if (!AstroFlightHandler.hasAstroSystemActive(mc.player)) {
             displayedRatio = 1.0F;
             displayedExtraRatio = 0.0F;
             return;

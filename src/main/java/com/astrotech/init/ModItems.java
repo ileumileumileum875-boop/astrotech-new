@@ -25,4 +25,7 @@ public class ModItems {
 
     public static final RegistryObject<Item> ASTRO_CARRIER_SPAWN_EGG = ITEMS.register("astro_carrier_spawn_egg",
             () -> new ForgeSpawnEggItem(ModEntities.ASTRO_CARRIER, 0x14171F, 0xFFD600, new Item.Properties()));
+
+    public static final RegistryObject<Item> ASTRO_DETAINER_CLAW_SPAWN_EGG = ITEMS.register("astro_detainer_claw_spawn_egg",
+            () -> new ForgeSpawnEggItem(ModEntities.ASTRO_DETAINER_CLAW, 0x20242D, 0xFF6D00, new Item.Properties()));
 }

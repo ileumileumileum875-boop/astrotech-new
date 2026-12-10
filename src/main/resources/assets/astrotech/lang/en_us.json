@@ -7,5 +7,7 @@
   "entity.astrotech.astro_destructor": "Astro Destructor",
   "entity.astrotech.astro_carrier": "Astro Carrier",
   "entity.astrotech.astro_laser": "Astro Laser",
-  "itemGroup.astrotech": "Astro Tech"
+  "itemGroup.astrotech": "Astro Tech",
+  "entity.astrotech.astro_detainer_claw": "Astro Detainer Mechanical Claw",
+  "item.astrotech.astro_detainer_claw_spawn_egg": "Astro Detainer Claw Spawn Egg"
 }

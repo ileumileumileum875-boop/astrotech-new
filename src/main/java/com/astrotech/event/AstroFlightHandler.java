@@ -1,7 +1,9 @@
 package com.astrotech.event;
 
 import com.astrotech.AstroTechMod;
+import com.astrotech.entity.AstroDetainerClawVehicleEntity;
 import com.astrotech.entity.AstroLaserEntity;
+import net.minecraftforge.event.entity.EntityMountEvent;
 import com.astrotech.init.ModItems;
 import com.astrotech.init.ModParticles;
 import com.astrotech.network.CoreStatePacket;
@@ -88,11 +90,30 @@ public class AstroFlightHandler {
         return player != null && player.getItemBySlot(EquipmentSlot.CHEST).is(ModItems.ASTRO_CHESTPLATE.get());
     }
 
+    public static boolean isRidingDetainerClaw(Player player) {
+        return player != null && player.getVehicle() instanceof AstroDetainerClawVehicleEntity;
+    }
+
+    public static boolean hasAstroSystemActive(Player player) {
+        return isWearingSuit(player) || isRidingDetainerClaw(player);
+    }
+
     public static boolean isClawAimActive(Player player) {
-        return isWearingSuit(player)
+        return hasAstroSystemActive(player)
                 && !isCoreOverheated(player)
                 && !player.getPersistentData().getBoolean("astrotech_boost")
                 && player.getPersistentData().getBoolean("astrotech_claw_aim");
+    }
+
+    @SubscribeEvent
+    public static void onEntityMount(EntityMountEvent event) {
+        if (event.isDismounting()
+                && event.getEntityBeingMounted() instanceof AstroDetainerClawVehicleEntity vehicle
+                && event.getEntityMounting() instanceof Player player) {
+            if (player.isAlive() && vehicle.isAlive() && !player.getPersistentData().getBoolean("astrotech_tilde_dismount")) {
+                event.setCanceled(true);
+            }
+        }
     }
 
     public static boolean isClawAbsorbing(Player player) {
@@ -254,7 +275,7 @@ public class AstroFlightHandler {
      * by that exact percentage (e.g., 100% -> 0.0s immediate recovery, 75% -> 75% shorter cooldown).
      */
     public static void performEmergencyCorePurge(ServerPlayer player) {
-        if (player == null || !isWearingSuit(player) || !isCoreOverheated(player)) {
+        if (player == null || !hasAstroSystemActive(player) || !isCoreOverheated(player)) {
             return;
         }
         float extra = getExtraEnergy(player);
@@ -364,7 +385,7 @@ public class AstroFlightHandler {
      * - When Extra Energy ("추가 에너지") > 0, boosts beam damage AND shatters/breaks blocks along the beam!
      */
     public static void tickContinuousDetainerBeam(ServerLevel level, ServerPlayer player) {
-        if (!isWearingSuit(player)) return;
+        if (!hasAstroSystemActive(player)) return;
         var data = player.getPersistentData();
         boolean active = !isCoreOverheated(player)
                 && !data.getBoolean("astrotech_boost")
@@ -399,9 +420,17 @@ public class AstroFlightHandler {
         }
 
         Vec3 eyeStart = player.getEyePosition();
-        Vec3 highBase = player.position().add(0.0, player.isCrouching() ? 1.96 : 2.22, 0.0);
-        Vec3 rightStart = highBase.add(look.scale(0.64)).add(lookRight.scale(0.56));
-        Vec3 leftStart  = highBase.add(look.scale(0.64)).subtract(lookRight.scale(0.56));
+        Vec3 rightStart;
+        Vec3 leftStart;
+        if (player.getVehicle() instanceof AstroDetainerClawVehicleEntity clawVehicle) {
+            Vec3 clawMuzzle = clawVehicle.getClawMuzzlePos(1.0F);
+            rightStart = clawMuzzle.add(lookRight.scale(0.18));
+            leftStart  = clawMuzzle.subtract(lookRight.scale(0.18));
+        } else {
+            Vec3 highBase = player.position().add(0.0, player.isCrouching() ? 1.96 : 2.22, 0.0);
+            rightStart = highBase.add(look.scale(0.64)).add(lookRight.scale(0.56));
+            leftStart  = highBase.add(look.scale(0.64)).subtract(lookRight.scale(0.56));
+        }
 
         double range = overcharged ? 64.0 : 52.0;
         Vec3 rayEnd = eyeStart.add(look.scale(range));
@@ -538,7 +567,7 @@ public class AstroFlightHandler {
     @SubscribeEvent
     public static void onPlayerHurt(LivingHurtEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        if (!isWearingSuit(player)) return;
+        if (!hasAstroSystemActive(player)) return;
 
         float dmg = event.getAmount();
         if (dmg <= 0.0F) return;
@@ -626,9 +655,10 @@ public class AstroFlightHandler {
         if (player == null) return;
 
         boolean wearing = isWearingSuit(player);
+        boolean ridingClaw = isRidingDetainerClaw(player);
 
-        if (wearing) {
-            if (!player.getAbilities().mayfly) {
+        if (wearing || ridingClaw) {
+            if (wearing && !player.getAbilities().mayfly) {
                 player.getAbilities().mayfly = true;
                 if (!player.level().isClientSide) {
                     player.onUpdateAbilities();
@@ -647,7 +677,9 @@ public class AstroFlightHandler {
                 player.getPersistentData().putInt("astrotech_jet_launch_ticks", 0);
             }
 
-            if (player.getAbilities().flying) {
+            if (ridingClaw) {
+                // Vehicle handles its own travel() using applyVehicleAntiGravityFlight!
+            } else if (player.getAbilities().flying) {
                 applyAstroAntiGravityFlight(player, accelMode, ctrlSprint);
             } else {
                 player.getPersistentData().putDouble("astrotech_cur_speed", 0.0);
@@ -664,8 +696,10 @@ public class AstroFlightHandler {
                 updateServerCoreEnergyAndGroggy(serverLevel, serverPlayer, accelMode);
 
                 boolean activeBoostAfterTick = !isCoreOverheated(serverPlayer) && serverPlayer.getPersistentData().getBoolean("astrotech_boost");
-                if (activeBoostAfterTick && ctrlSprint && serverPlayer.getAbilities().flying) {
-                    Vec3 vel = serverPlayer.getDeltaMovement();
+                Entity activeMover = (serverPlayer.getVehicle() instanceof AstroDetainerClawVehicleEntity cv) ? cv : serverPlayer;
+                boolean isAirborneMover = (activeMover != serverPlayer) || serverPlayer.getAbilities().flying;
+                if (activeBoostAfterTick && ctrlSprint && isAirborneMover) {
+                    Vec3 vel = activeMover.getDeltaMovement();
                     if (vel.length() >= 1.45) {
                         handleTerrainBreakthrough(serverLevel, serverPlayer, vel);
                         handleDetainerWarpRam(serverLevel, serverPlayer, vel);
@@ -793,7 +827,7 @@ public class AstroFlightHandler {
         float forwardInput = player.zza;
         float strafeInput = player.xxa;
         boolean ascending = player.getPersistentData().getBoolean("astrotech_up");
-        boolean descending = player.isShiftKeyDown();
+        boolean descending = player.isShiftKeyDown() || player.getPersistentData().getBoolean("astrotech_down");
 
         Vec3 look = player.getLookAngle().normalize();
         Vec3 horizForward = new Vec3(look.x, 0, look.z);
@@ -906,6 +940,92 @@ public class AstroFlightHandler {
             player.setDeltaMovement(moveDir.scale(curSpeed));
             if (!player.level().isClientSide && (player.tickCount % 3 == 0 || curSpeed < targetSpeed * 0.92 || jetLaunchTicks > 0)) {
                 player.hurtMarked = true;
+            }
+            data.putBoolean("astrotech_was_moving", true);
+        }
+    }
+
+    public static void applyVehicleAntiGravityFlight(Entity vehicle, Player pilot, boolean accelMode, boolean ctrlSprint) {
+        var data = pilot.getPersistentData();
+        int jetLaunchTicks = data.getInt("astrotech_jet_launch_ticks");
+        if (jetLaunchTicks > 0) {
+            data.putInt("astrotech_jet_launch_ticks", jetLaunchTicks - 1);
+        }
+
+        Vec3 wishDir;
+        boolean hasDirectionalInput;
+        if (pilot.level().isClientSide) {
+            wishDir = computeLocalWishDirection(pilot);
+            hasDirectionalInput = wishDir.lengthSqr() > 1.0E-4;
+        } else {
+            hasDirectionalInput = data.getBoolean("astrotech_has_wish");
+            if (hasDirectionalInput) {
+                Vec3 synced = new Vec3(
+                        data.getDouble("astrotech_wish_x"),
+                        data.getDouble("astrotech_wish_y"),
+                        data.getDouble("astrotech_wish_z")
+                );
+                if (synced.lengthSqr() > 1.0E-4) {
+                    wishDir = synced.normalize();
+                } else {
+                    wishDir = Vec3.ZERO;
+                    hasDirectionalInput = false;
+                }
+            } else {
+                wishDir = Vec3.ZERO;
+            }
+        }
+
+        boolean autoJetPropel = accelMode && ctrlSprint && jetLaunchTicks > 0 && !hasDirectionalInput;
+        double curSpeed = data.getDouble("astrotech_cur_speed");
+
+        if (!hasDirectionalInput && !autoJetPropel) {
+            if (curSpeed > 0.08) {
+                curSpeed *= 0.36;
+                Vec3 vel = vehicle.getDeltaMovement();
+                if (vel.lengthSqr() > 1.0E-4) {
+                    vehicle.setDeltaMovement(vel.normalize().scale(curSpeed));
+                }
+            } else {
+                curSpeed = 0.0;
+                if (vehicle.getDeltaMovement().lengthSqr() > 1.0E-5) {
+                    vehicle.setDeltaMovement(Vec3.ZERO);
+                    if (!vehicle.level().isClientSide) {
+                        vehicle.hurtMarked = true;
+                    }
+                }
+            }
+            data.putDouble("astrotech_cur_speed", curSpeed);
+            data.putBoolean("astrotech_was_moving", false);
+            return;
+        }
+
+        Vec3 moveDir;
+        if (autoJetPropel) {
+            Vec3 storedJet = new Vec3(
+                    data.getDouble("astrotech_jet_dir_x"),
+                    data.getDouble("astrotech_jet_dir_y"),
+                    data.getDouble("astrotech_jet_dir_z")
+            );
+            moveDir = storedJet.lengthSqr() > 1.0E-4 ? storedJet.normalize() : pilot.getLookAngle().normalize();
+        } else {
+            moveDir = wishDir;
+        }
+
+        if (moveDir.lengthSqr() > 1.0E-4) {
+            moveDir = moveDir.normalize();
+            double targetSpeed = getTargetFlightSpeedForPlayer(pilot, accelMode, ctrlSprint);
+            if (accelMode && ctrlSprint && jetLaunchTicks > 0) {
+                curSpeed = targetSpeed;
+            } else {
+                double accelRate = (accelMode || ctrlSprint) ? 0.48 : 0.55;
+                curSpeed = Mth.lerp(accelRate, Math.max(curSpeed, 0.55), targetSpeed);
+            }
+            data.putDouble("astrotech_cur_speed", curSpeed);
+
+            vehicle.setDeltaMovement(moveDir.scale(curSpeed));
+            if (!vehicle.level().isClientSide && (vehicle.tickCount % 3 == 0 || curSpeed < targetSpeed * 0.92 || jetLaunchTicks > 0)) {
+                vehicle.hurtMarked = true;
             }
             data.putBoolean("astrotech_was_moving", true);
         }

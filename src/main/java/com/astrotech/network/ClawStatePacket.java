@@ -43,7 +43,7 @@ public class ClawStatePacket {
     public static void handle(ClawStatePacket msg, Supplier<NetworkEvent.Context> ctx) {
         ctx.get().enqueueWork(() -> {
             ServerPlayer player = ctx.get().getSender();
-            if (player != null && AstroFlightHandler.isWearingSuit(player)) {
+            if (player != null && AstroFlightHandler.hasAstroSystemActive(player)) {
                 var data = player.getPersistentData();
                 // R switch MUST be ON for charging, continuous beam firing, or absorption to work!
                 boolean activeSwitch = msg.aimMode;

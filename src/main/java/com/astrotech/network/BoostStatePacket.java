@@ -90,7 +90,7 @@ public class BoostStatePacket {
                             launchDir = player.getLookAngle().normalize();
                         }
                         data.putInt("astrotech_jet_launch_ticks", 10);
-                        data.putDouble("astrotech_cur_speed", AstroFlightHandler.WARP_CTRL_OVERDRIVE_SPEED);
+                        data.putDouble("astrotech_cur_speed", Math.max(data.getDouble("astrotech_cur_speed"), AstroFlightHandler.NORMAL_ASTRO_FLIGHT_SPEED));
                         data.putDouble("astrotech_jet_dir_x", launchDir.x);
                         data.putDouble("astrotech_jet_dir_y", launchDir.y);
                         data.putDouble("astrotech_jet_dir_z", launchDir.z);

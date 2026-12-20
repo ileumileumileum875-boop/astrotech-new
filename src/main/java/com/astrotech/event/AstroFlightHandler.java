@@ -82,6 +82,7 @@ public class AstroFlightHandler {
     public static final float CLAW_BEAM_OVERCHARGE_DAMAGE = 11.5F; // Boosted firepower when Extra Energy > 0
     public static final float EXTRA_ENERGY_BEAM_DRAIN_PER_TICK = 0.45F; // Drains Extra Energy when breaking blocks/overcharging
     public static final float EXTRA_ENERGY_BOOST_DRAIN_PER_TICK = 0.14F;
+    public static final boolean SUIT_DETAINER_ARMS_ENABLED = false;      // Temporarily detached until major overhaul
     public static final float BRACE_GUARD_DAMAGE_MULTIPLIER = 0.15F;     // 85% damage reduction during grounded Shift Brace Guard
 
     private static final Map<UUID, Map<UUID, Long>> DETAINER_RAM_COOLDOWNS = new HashMap<>();
@@ -99,6 +100,7 @@ public class AstroFlightHandler {
     }
 
     public static boolean isClawAimActive(Player player) {
+        if (!SUIT_DETAINER_ARMS_ENABLED && !isRidingDetainerClaw(player)) return false;
         return hasAstroSystemActive(player)
                 && !isCoreOverheated(player)
                 && !player.getPersistentData().getBoolean("astrotech_boost")
@@ -893,8 +895,8 @@ public class AstroFlightHandler {
         double curSpeed = data.getDouble("astrotech_cur_speed");
 
         if (!hasDirectionalInput && !autoJetPropel) {
-            if (curSpeed > 0.08) {
-                curSpeed *= 0.36;
+            if (curSpeed > 0.06) {
+                curSpeed *= 0.80;
                 Vec3 vel = player.getDeltaMovement();
                 if (vel.lengthSqr() > 1.0E-4) {
                     player.setDeltaMovement(vel.normalize().scale(curSpeed));
@@ -929,11 +931,20 @@ public class AstroFlightHandler {
             moveDir = moveDir.normalize();
 
             double targetSpeed = getTargetFlightSpeedForPlayer(player, accelMode, ctrlSprint);
-            if (accelMode && ctrlSprint && jetLaunchTicks > 0) {
-                curSpeed = targetSpeed;
+            double prevSpeed = Math.max(curSpeed, 0.0);
+            if (targetSpeed > prevSpeed) {
+                // Smooth progressive acceleration when Alt warp boost or Ctrl overdrive engages
+                double rampUpRate = accelMode ? (ctrlSprint ? 0.068 : 0.055) : 0.14;
+                double minStep = accelMode ? 0.042 : 0.032;
+                double nextSpeed = prevSpeed + Math.max((targetSpeed - prevSpeed) * rampUpRate, minStep);
+                curSpeed = Math.min(nextSpeed, targetSpeed);
             } else {
-                double accelRate = (accelMode || ctrlSprint) ? 0.48 : 0.55;
-                curSpeed = Mth.lerp(accelRate, Math.max(curSpeed, 0.55), targetSpeed);
+                // Smooth aerodynamic deceleration when releasing Alt warp or Ctrl sprint
+                double rampDownRate = accelMode ? 0.085 : 0.11;
+                curSpeed = Mth.lerp(rampDownRate, prevSpeed, targetSpeed);
+                if (Math.abs(curSpeed - targetSpeed) < 0.015) {
+                    curSpeed = targetSpeed;
+                }
             }
             data.putDouble("astrotech_cur_speed", curSpeed);
 
@@ -980,8 +991,8 @@ public class AstroFlightHandler {
         double curSpeed = data.getDouble("astrotech_cur_speed");
 
         if (!hasDirectionalInput && !autoJetPropel) {
-            if (curSpeed > 0.08) {
-                curSpeed *= 0.36;
+            if (curSpeed > 0.06) {
+                curSpeed *= 0.80;
                 Vec3 vel = vehicle.getDeltaMovement();
                 if (vel.lengthSqr() > 1.0E-4) {
                     vehicle.setDeltaMovement(vel.normalize().scale(curSpeed));

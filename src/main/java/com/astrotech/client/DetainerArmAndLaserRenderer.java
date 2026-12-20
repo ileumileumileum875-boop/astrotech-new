@@ -112,7 +112,7 @@ public class DetainerArmAndLaserRenderer {
         boolean isFirstPerson = mc.options.getCameraType().isFirstPerson();
 
         // 0) High-detail SF 1st-person multi-joint mechanical arms matching the exact 3rd-person "ㄷ" claw design
-        if (isFirstPerson && mc.player.isAlive() && !mc.player.isSpectator()
+        if (AstroFlightHandler.SUIT_DETAINER_ARMS_ENABLED && isFirstPerson && mc.player.isAlive() && !mc.player.isSpectator()
                 && AstroFlightHandler.isWearingSuit(mc.player)) {
             var pData = mc.player.getPersistentData();
             boolean groggy = AstroFlightHandler.isCoreOverheated(mc.player);

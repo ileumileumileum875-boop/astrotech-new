@@ -520,6 +520,12 @@ public class ClientEvents {
                     } else {
                         player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.80F, 0.65F);
                     }
+                } else if (!AstroFlightHandler.SUIT_DETAINER_ARMS_ENABLED && !AstroFlightHandler.isRidingDetainerClaw(player)) {
+                    clawAimMode = false;
+                    leftHoldTicks = 0;
+                    clawChargeTicks = 0;
+                    clawFiringActive = false;
+                    clawAbsorbing = false;
                 } else if (accelMode || userWantsBoost) {
                     clawAimMode = false;
                     leftHoldTicks = 0;
@@ -542,7 +548,7 @@ public class ClientEvents {
                     }
                 }
             }
-            if (accelMode || userWantsBoost) {
+            if (accelMode || userWantsBoost || (!AstroFlightHandler.SUIT_DETAINER_ARMS_ENABLED && !ridingClawVehicle)) {
                 clawAimMode = false;
             }
             prevRPressed = rCurrentlyDown;

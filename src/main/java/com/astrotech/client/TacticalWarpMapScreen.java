@@ -376,8 +376,8 @@ public class TacticalWarpMapScreen extends Screen {
             drawEdgeArrow(gg, ex, ey, ang, 0xFF76FF03);
             String oLbl = "0,0";
             int lw = this.font.width(oLbl);
-            int tx = Mth.clamp(Math.round(ex - Math.cos(ang) * 14.0F) - lw / 2, fullX0 + 3, fullX1 - lw - 3);
-            int ty = Mth.clamp(Math.round(ey - Math.sin(ang) * 14.0F) - 4, fullY0 + 3, fullY1 - 11);
+            int tx = Mth.clamp(Math.round(ex - Mth.cos(ang) * 14.0F) - lw / 2, fullX0 + 3, fullX1 - lw - 3);
+            int ty = Mth.clamp(Math.round(ey - Mth.sin(ang) * 14.0F) - 4, fullY0 + 3, fullY1 - 11);
             gg.drawString(this.font, oLbl, tx, ty, 0xFFB2FF59, true);
         }
 

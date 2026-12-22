@@ -36,7 +36,7 @@ public class CoreHudOverlay {
     public static final IGuiOverlay CORE_BATTERY_OVERLAY = (gui, guiGraphics, partialTick, screenWidth, screenHeight) -> {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.options.hideGui) return;
-        if (!AstroFlightHandler.hasAstroSystemActive(mc.player)) {
+        if (!AstroFlightHandler.isWearingSuit(mc.player)) {
             displayedRatio = 1.0F;
             displayedExtraRatio = 0.0F;
             displayedSpeedKmh = 0.0F;
@@ -50,7 +50,7 @@ public class CoreHudOverlay {
         boolean hitFlash = ClientEvents.ForgeBusEvents.isClientCoreHitFlash();
         boolean accelMode = !overheated && mc.player.getPersistentData().getBoolean("astrotech_boost");
         boolean ctrlSprint = mc.player.getPersistentData().getBoolean("astrotech_ctrl");
-        boolean isFlying = mc.player.getAbilities().flying || AstroFlightHandler.isRidingDetainerClaw(mc.player);
+        boolean isFlying = mc.player.getAbilities().flying;
 
         if (overheated) {
             displayedRatio = 0.0F;

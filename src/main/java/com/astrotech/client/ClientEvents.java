@@ -1,14 +1,12 @@
 package com.astrotech.client;
 
 import com.astrotech.AstroTechMod;
-import com.astrotech.entity.AstroDetainerClawVehicleEntity;
 import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.init.ModEntities;
 import com.astrotech.init.ModParticles;
 import com.astrotech.init.ModSounds;
 import com.astrotech.network.BoostStatePacket;
 import com.astrotech.network.ClawStatePacket;
-import com.astrotech.network.ClawVehicleActionPacket;
 import com.astrotech.network.EmergencyPurgePacket;
 import com.astrotech.network.ModNetwork;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -45,7 +43,6 @@ public class ClientEvents {
             event.registerEntityRenderer(ModEntities.ASTRO_DESTRUCTOR.get(), AstroDestructorRenderer::new);
             event.registerEntityRenderer(ModEntities.ASTRO_CARRIER.get(), AstroCarrierRenderer::new);
             event.registerEntityRenderer(ModEntities.ASTRO_LASER.get(), AstroLaserRenderer::new);
-            event.registerEntityRenderer(ModEntities.ASTRO_DETAINER_CLAW.get(), AstroDetainerClawRenderer::new);
         }
 
         @SubscribeEvent
@@ -79,8 +76,6 @@ public class ClientEvents {
         // Detainer Mechanical Claw States
         private static boolean clawAimMode = false; // Master ON/OFF switch toggled by R key
         private static boolean prevRPressed = false;
-        private static boolean prevTildePressed = false;
-        private static boolean prevGPressed = false;
         private static int leftHoldTicks = 0;
         private static int clawChargeTicks = 0;
         private static boolean clawFiringActive = false;
@@ -185,7 +180,7 @@ public class ClientEvents {
         @SubscribeEvent
         public static void onComputeFovModifier(ComputeFovModifierEvent event) {
             Player player = event.getPlayer();
-            if (player == null || !AstroFlightHandler.hasAstroSystemActive(player)) {
+            if (player == null || !AstroFlightHandler.isWearingSuit(player)) {
                 currentWarpFovBonus = 0.0F;
                 return;
             }
@@ -338,7 +333,7 @@ public class ClientEvents {
         public static void onInteractionKeyMappingTriggered(InputEvent.InteractionKeyMappingTriggered event) {
             Minecraft mc = Minecraft.getInstance();
             Player player = mc.player;
-            if (player != null && AstroFlightHandler.hasAstroSystemActive(player) && clawAimMode) {
+            if (player != null && AstroFlightHandler.isWearingSuit(player) && clawAimMode) {
                 if (event.isAttack() || event.isUseItem() || event.isPickBlock()) {
                     event.setSwingHand(false);
                     event.setCanceled(true);
@@ -363,7 +358,7 @@ public class ClientEvents {
                 return;
             }
 
-            boolean wearing = AstroFlightHandler.hasAstroSystemActive(player);
+            boolean wearing = AstroFlightHandler.isWearingSuit(player);
             if (!wearing) {
                 userWantsBoost = false;
                 accelMode = false;
@@ -422,68 +417,27 @@ public class ClientEvents {
 
             boolean altCurrentlyDown = false;
             boolean spaceDown = false;
-            boolean rawShiftDown = false;
-            boolean ctrlCurrentlyDown = false;
+                        boolean ctrlCurrentlyDown = false;
             boolean rCurrentlyDown = false;
-            boolean tildeCurrentlyDown = false;
-            boolean gCurrentlyDown = false;
-            boolean leftMouseDown = false;
+                        boolean leftMouseDown = false;
             boolean rightMouseDown = false;
-            boolean ridingClawVehicle = AstroFlightHandler.isRidingDetainerClaw(player);
-
+            
             if (mc.screen == null && mc.getWindow() != null) {
                 long window = mc.getWindow().getWindow();
                 altCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_ALT)
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_ALT);
                 spaceDown = mc.options.keyJump.isDown();
-                rawShiftDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_SHIFT)
-                                || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_SHIFT)
-                                || mc.options.keyShift.isDown();
                 ctrlCurrentlyDown = mc.options.keySprint.isDown()
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_CONTROL)
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_CONTROL);
                 rCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_R);
-                tildeCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_GRAVE_ACCENT);
-                gCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_G);
                 leftMouseDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
                 rightMouseDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_RIGHT) == GLFW.GLFW_PRESS;
-
-                // When piloting the Detainer Claw Vehicle:
-                // - Suppress vanilla Shift dismount so Shift acts purely as mid-air descend!
-                // - Use '~' (Grave Accent) key to dismount!
-                if (ridingClawVehicle) {
-                    mc.options.keyShift.setDown(false);
-                    player.setShiftKeyDown(false);
-                }
 
                 if (clawAimMode) {
                     while (mc.options.keyAttack.consumeClick()) {
                     }
                     while (mc.options.keyUse.consumeClick()) {
-                    }
-                }
-            }
-            pData.putBoolean("astrotech_down", ridingClawVehicle && rawShiftDown);
-
-            boolean tildeJustPressed = tildeCurrentlyDown && !prevTildePressed;
-            prevTildePressed = tildeCurrentlyDown;
-            if (ridingClawVehicle && tildeJustPressed) {
-                player.playSound(SoundEvents.PISTON_CONTRACT, 0.90F, 1.15F);
-                if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-                    try {
-                        ModNetwork.CHANNEL.sendToServer(new ClawVehicleActionPacket(ClawVehicleActionPacket.ACTION_DISMOUNT_TILDE));
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-
-            boolean gJustPressed = gCurrentlyDown && !prevGPressed;
-            prevGPressed = gCurrentlyDown;
-            if (ridingClawVehicle && gJustPressed && clientOverheatTicks == 0) {
-                if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-                    try {
-                        ModNetwork.CHANNEL.sendToServer(new ClawVehicleActionPacket(ClawVehicleActionPacket.ACTION_GRAB_OR_THROW));
-                    } catch (Throwable ignored) {
                     }
                 }
             }
@@ -521,7 +475,7 @@ public class ClientEvents {
                     } else {
                         player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.80F, 0.65F);
                     }
-                } else if (!AstroFlightHandler.SUIT_DETAINER_ARMS_ENABLED && !AstroFlightHandler.isRidingDetainerClaw(player)) {
+                } else if (!AstroFlightHandler.SUIT_DETAINER_ARMS_ENABLED) {
                     clawAimMode = false;
                     leftHoldTicks = 0;
                     clawChargeTicks = 0;
@@ -549,7 +503,7 @@ public class ClientEvents {
                     }
                 }
             }
-            if (accelMode || userWantsBoost || (!AstroFlightHandler.SUIT_DETAINER_ARMS_ENABLED && !ridingClawVehicle)) {
+            if (accelMode || userWantsBoost || (!AstroFlightHandler.SUIT_DETAINER_ARMS_ENABLED)) {
                 clawAimMode = false;
             }
             prevRPressed = rCurrentlyDown;
@@ -615,14 +569,6 @@ public class ClientEvents {
                         }
                     }
                 } else {
-                    if (ridingClawVehicle && leftHoldTicks > 0 && leftHoldTicks < 8 && !clawFiringActive && clientOverheatTicks == 0) {
-                        if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-                            try {
-                                ModNetwork.CHANNEL.sendToServer(new ClawVehicleActionPacket(ClawVehicleActionPacket.ACTION_GRAB_OR_THROW));
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    }
                     leftHoldTicks = 0;
                     clawChargeTicks = 0;
                     clawFiringActive = false;
@@ -736,10 +682,12 @@ public class ClientEvents {
                 }
             }
 
-            // Play custom warp sound whenever Ctrl is pressed while Alt (accelMode) is active
+            // Play custom warp sound VERY loudly whenever Ctrl is pressed while Alt (accelMode) is active
             if (accelMode && ctrlJustPressed && clientOverheatTicks == 0 && ModSounds.WARP_CTRL_BURST.isPresent()) {
-                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
-                        ModSounds.WARP_CTRL_BURST.get(), SoundSource.PLAYERS, 1.0F, 1.0F, false);
+                for (int s = 0; s < 6; s++) {
+                    level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                            ModSounds.WARP_CTRL_BURST.get(), SoundSource.MASTER, 4.0F, 1.0F, false);
+                }
             }
 
             prevAltPressed = altCurrentlyDown;
@@ -797,12 +745,6 @@ public class ClientEvents {
             try {
                 Vec3 dir = launchDir.lengthSqr() > 1.0E-4 ? launchDir.normalize() : player.getLookAngle().normalize();
 
-                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
-                        SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 1.25F, false);
-                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
-                        SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 0.80F, 1.60F, false);
-                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
-                        SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 0.75F, 0.80F, false);
 
                 Vec3 ringCenter = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).add(dir.scale(0.55));
                 WarpShockwaveRenderer.spawnDirectionalWakeRing(ringCenter, dir, 6.8F, 18);
@@ -871,10 +813,7 @@ public class ClientEvents {
                         }
                     }
 
-                    if (player.tickCount % 4 == 0) {
-                        Vec3 wakePos = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).subtract(dir.scale(0.85));
-                        WarpShockwaveRenderer.spawnDirectionalWakeRing(wakePos, dir, 1.95F, 10);
-                    }
+
                 }
             } catch (Throwable ignored) {
             }

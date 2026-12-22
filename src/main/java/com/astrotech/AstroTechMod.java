@@ -3,6 +3,7 @@ package com.astrotech;
 import com.astrotech.init.ModEntities;
 import com.astrotech.init.ModItems;
 import com.astrotech.init.ModParticles;
+import com.astrotech.init.ModSounds;
 import com.astrotech.network.ModNetwork;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraftforge.common.MinecraftForge;
@@ -23,6 +24,7 @@ public class AstroTechMod {
         ModEntities.ENTITIES.register(modEventBus);
         ModItems.ITEMS.register(modEventBus);
         ModParticles.PARTICLE_TYPES.register(modEventBus);
+        ModSounds.SOUND_EVENTS.register(modEventBus);
         ModNetwork.register();
 
         modEventBus.addListener(this::addCreative);

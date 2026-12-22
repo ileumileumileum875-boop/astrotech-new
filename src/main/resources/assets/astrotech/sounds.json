@@ -1,0 +1,11 @@
+{
+  "warp_ctrl_burst": {
+    "subtitle": "subtitles.astrotech.warp_ctrl_burst",
+    "sounds": [
+      {
+        "name": "astrotech:warp_ctrl_burst",
+        "stream": false
+      }
+    ]
+  }
+}

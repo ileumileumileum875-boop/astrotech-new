@@ -5,6 +5,7 @@ import com.astrotech.entity.AstroDetainerClawVehicleEntity;
 import com.astrotech.event.AstroFlightHandler;
 import com.astrotech.init.ModEntities;
 import com.astrotech.init.ModParticles;
+import com.astrotech.init.ModSounds;
 import com.astrotech.network.BoostStatePacket;
 import com.astrotech.network.ClawStatePacket;
 import com.astrotech.network.ClawVehicleActionPacket;
@@ -733,6 +734,12 @@ public class ClientEvents {
                         player.playSound(SoundEvents.NOTE_BLOCK_BASS.value(), 0.85F, 0.70F);
                     }
                 }
+            }
+
+            // Play custom warp sound whenever Ctrl is pressed while Alt (accelMode) is active
+            if (accelMode && ctrlJustPressed && clientOverheatTicks == 0 && ModSounds.WARP_CTRL_BURST.isPresent()) {
+                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                        ModSounds.WARP_CTRL_BURST.get(), SoundSource.PLAYERS, 1.0F, 1.0F, false);
             }
 
             prevAltPressed = altCurrentlyDown;

@@ -87,7 +87,7 @@ public class CoreHudOverlay {
 
         // Base layout anchored cleanly above the vanilla hotbar
         int cx = screenWidth / 2;
-        int cy = screenHeight - 98;
+        int cy = screenHeight - 82;
         if (hitFlash || (overheated && overheatTicks > AstroFlightHandler.CORE_OVERHEAT_DURATION_TICKS - 15)) {
             cx += (mc.player.tickCount % 2 == 0) ? 1 : -1;
         }

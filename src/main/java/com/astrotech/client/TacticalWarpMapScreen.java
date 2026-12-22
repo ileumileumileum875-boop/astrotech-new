@@ -4,6 +4,7 @@ import com.astrotech.init.ModSounds;
 import com.astrotech.network.MapRadarRequestPacket;
 import com.astrotech.network.MapWarpPacket;
 import com.astrotech.network.ModNetwork;
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
@@ -13,7 +14,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import org.joml.Matrix4f;
@@ -21,24 +24,38 @@ import org.lwjgl.glfw.GLFW;
 
 public class TacticalWarpMapScreen extends Screen {
 
-    // Fixed 3000x3000 block tactical map (radius 1500 blocks from player)
-    private static final int MAP_SPAN_BLOCKS = 3000;
-    private static final int MAP_RADIUS = MAP_SPAN_BLOCKS / 2;
-    private static final int GRID_RES = 40;
+    // Zoom span levels in blocks (MAXIMUM is strictly 3000 blocks!)
+    private static final int[] ZOOM_SPANS = {250, 500, 900, 1500, 2200, 3000};
+    private static final int MAX_SPAN_BLOCKS = 3000;
+    private static final int RADAR_GRID_RES = 128; // 128x128 real terrain & elevation sample grid
+    private static final int TEXTURE_RES = 1024;   // 1024x1024 high-res smooth rendered map texture
 
+    // Shared latest server radar data
     private static int cachedCenterX = Integer.MIN_VALUE;
     private static int cachedCenterZ = Integer.MIN_VALUE;
     private static int cachedSpan = -1;
     private static int cachedRes = -1;
+    private static int cachedSeaLevel = 63;
+    private static int cachedRequestId = -1;
     private static int[] cachedColors = null;
+    private static short[] cachedHeights = null;
+    private static int radarDataVersion = 0;
 
+    private static int nextRequestId = 1;
+
+    private int zoomIndex = ZOOM_SPANS.length - 1; // Default open at 3000x3000
     private int playerCenterX;
     private int playerCenterZ;
     private boolean hasTarget = false;
     private int targetX = 0;
     private int targetZ = 0;
     private long openTimeMs = 0L;
-    private boolean waitingRadar = false;
+    private int lastBuiltVersion = -1;
+    private boolean isScanning = false;
+
+    // GPU DynamicTexture for crisp 1024x1024 rendering
+    private DynamicTexture mapTexture = null;
+    private ResourceLocation mapTextureLoc = null;
 
     private int mapX0, mapY0, mapSize;
     private int btnX0, btnY0, btnW, btnH;
@@ -47,12 +64,18 @@ public class TacticalWarpMapScreen extends Screen {
         super(Component.literal("Astro Tactical Warp Map"));
     }
 
-    public static void applyServerRadarData(int cx, int cz, int span, int res, int[] colors) {
+    public static void applyServerRadarData(int cx, int cz, int span, int res,
+                                            int reqId, int seaLevel, int[] colors, short[] heights) {
+        if (reqId < cachedRequestId) return; // Ignore stale out-of-order response
         cachedCenterX = cx;
         cachedCenterZ = cz;
         cachedSpan = span;
         cachedRes = res;
+        cachedSeaLevel = seaLevel;
+        cachedRequestId = reqId;
         cachedColors = colors;
+        cachedHeights = heights;
+        radarDataVersion++;
     }
 
     @Override
@@ -65,15 +88,159 @@ public class TacticalWarpMapScreen extends Screen {
             this.playerCenterZ = mc.player.getBlockZ();
         }
         requestRadarScan();
+        if (cachedColors != null && cachedHeights != null) {
+            rebuildHighResTexture();
+        }
+    }
+
+    private int getCurrentSpan() {
+        return ZOOM_SPANS[zoomIndex];
     }
 
     private void requestRadarScan() {
         Minecraft mc = Minecraft.getInstance();
         if (mc.getConnection() != null && ModNetwork.CHANNEL != null) {
-            waitingRadar = true;
+            int reqId = nextRequestId++;
+            isScanning = true;
             ModNetwork.CHANNEL.sendToServer(new MapRadarRequestPacket(
-                    playerCenterX, playerCenterZ, MAP_SPAN_BLOCKS, GRID_RES
+                    playerCenterX, playerCenterZ, getCurrentSpan(), RADAR_GRID_RES, reqId
             ));
+        }
+    }
+
+    /**
+     * Builds a smooth 1024x1024 NativeImage texture from the server terrain & elevation grid
+     * using bilinear interpolation, NW directional hillshading, and crisp contour lines.
+     */
+    private void rebuildHighResTexture() {
+        if (cachedColors == null || cachedHeights == null || cachedRes < 2) return;
+
+        int res = cachedRes;
+        int sea = cachedSeaLevel;
+        int[] cols = cachedColors;
+        short[] hts = cachedHeights;
+
+        if (mapTexture == null) {
+            mapTexture = new DynamicTexture(TEXTURE_RES, TEXTURE_RES, false);
+            mapTexture.setFilter(true, false);
+            mapTextureLoc = Minecraft.getInstance().getTextureManager()
+                    .register("astrotech_tactical_map_hd", mapTexture);
+        }
+
+        NativeImage img = mapTexture.getPixels();
+        if (img == null) return;
+
+        float maxCoord = (float) (res - 1);
+        float invTex = 1.0F / (float) (TEXTURE_RES - 1);
+        // Contour spacing scales nicely with zoom level
+        float contourStep = cachedSpan >= 2000 ? 16.0F : (cachedSpan >= 900 ? 10.0F : 6.0F);
+        float shadeScale = cachedSpan >= 2000 ? 0.042F : (cachedSpan >= 900 ? 0.060F : 0.085F);
+
+        for (int py = 0; py < TEXTURE_RES; py++) {
+            float fy = (py * invTex) * maxCoord;
+            int y0 = (int) fy;
+            int y1 = Math.min(res - 1, y0 + 1);
+            float ty = fy - y0;
+            int row0 = y0 * res;
+            int row1 = y1 * res;
+
+            for (int px = 0; px < TEXTURE_RES; px++) {
+                float fx = (px * invTex) * maxCoord;
+                int x0 = (int) fx;
+                int x1 = Math.min(res - 1, x0 + 1);
+                float tx = fx - x0;
+
+                int i00 = row0 + x0;
+                int i10 = row0 + x1;
+                int i01 = row1 + x0;
+                int i11 = row1 + x1;
+
+                // Bilinear height interpolation
+                float h00 = hts[i00];
+                float h10 = hts[i10];
+                float h01 = hts[i01];
+                float h11 = hts[i11];
+                float hTop = h00 + (h10 - h00) * tx;
+                float hBot = h01 + (h11 - h01) * tx;
+                float h = hTop + (hBot - hTop) * ty;
+
+                // Bilinear RGB color interpolation
+                int c00 = cols[i00], c10 = cols[i10], c01 = cols[i01], c11 = cols[i11];
+                float r0 = ((c00 >> 16) & 0xFF) * (1.0F - tx) + ((c10 >> 16) & 0xFF) * tx;
+                float r1 = ((c01 >> 16) & 0xFF) * (1.0F - tx) + ((c11 >> 16) & 0xFF) * tx;
+                float g0 = ((c00 >> 8) & 0xFF) * (1.0F - tx) + ((c10 >> 8) & 0xFF) * tx;
+                float g1 = ((c01 >> 8) & 0xFF) * (1.0F - tx) + ((c11 >> 8) & 0xFF) * tx;
+                float b0 = (c00 & 0xFF) * (1.0F - tx) + (c10 & 0xFF) * tx;
+                float b1 = (c01 & 0xFF) * (1.0F - tx) + (c11 & 0xFF) * tx;
+
+                float r = r0 + (r1 - r0) * ty;
+                float g = g0 + (g1 - g0) * ty;
+                float b = b0 + (b1 - b0) * ty;
+
+                // Directional NW hillshade relief lighting from smooth height gradient
+                float dhdx = (h10 - h00) * (1.0F - ty) + (h11 - h01) * ty;
+                float dhdz = (h01 - h00) * (1.0F - tx) + (h11 - h10) * tx;
+                float shade = Mth.clamp(1.0F + (-dhdx * 0.78F - dhdz * 0.62F) * shadeScale, 0.58F, 1.38F);
+
+                // Subtle hologram blue-glass tint while keeping natural map colors clear
+                float hBias = Mth.clamp((h - sea) / 130.0F, -0.22F, 0.30F);
+                r = r * shade * (0.86F + hBias * 0.25F) + 6.0F;
+                g = g * shade * (0.94F + hBias * 0.20F) + 14.0F;
+                b = b * shade * (1.02F + hBias * 0.15F) + 26.0F;
+
+                // Crisp topographic contour lines on land
+                if (h >= sea) {
+                    float mod = h % contourStep;
+                    if (mod < 0.0F) mod += contourStep;
+                    if (mod < 0.55F || mod > contourStep - 0.55F) {
+                        r *= 0.78F;
+                        g *= 0.85F;
+                        b = Math.min(255.0F, b * 0.92F + 14.0F);
+                    }
+                    // Shoreline highlight right at sea level
+                    if (h < sea + 1.4F) {
+                        r += 18.0F;
+                        g += 42.0F;
+                        b += 62.0F;
+                    }
+                } else {
+                    // Subtle bathymetry depth shading under water
+                    float depth = Mth.clamp((sea - h) / 38.0F, 0.0F, 1.0F);
+                    r *= (1.0F - depth * 0.35F);
+                    g *= (1.0F - depth * 0.25F);
+                    b *= (1.0F - depth * 0.12F);
+                }
+
+                int ri = Mth.clamp(Math.round(r), 0, 255);
+                int gi = Mth.clamp(Math.round(g), 0, 255);
+                int bi = Mth.clamp(Math.round(b), 0, 255);
+                // NativeImage uses ABGR format
+                int abgr = (0xE8 << 24) | (bi << 16) | (gi << 8) | ri;
+                img.setPixelRGBA(px, py, abgr);
+            }
+        }
+
+        mapTexture.upload();
+        lastBuiltVersion = radarDataVersion;
+        if (cachedSpan == getCurrentSpan()) {
+            isScanning = false;
+        }
+    }
+
+    @Override
+    public void removed() {
+        super.removed();
+        releaseTexture();
+    }
+
+    private void releaseTexture() {
+        if (mapTextureLoc != null) {
+            Minecraft.getInstance().getTextureManager().release(mapTextureLoc);
+            mapTextureLoc = null;
+        }
+        if (mapTexture != null) {
+            mapTexture.close();
+            mapTexture = null;
         }
     }
 
@@ -84,7 +251,6 @@ public class TacticalWarpMapScreen extends Screen {
 
     private float getUnfoldProgress() {
         float t = Mth.clamp((System.currentTimeMillis() - openTimeMs) / 360.0F, 0.0F, 1.0F);
-        // Smooth ease-out cubic hologram unfold
         return 1.0F - (float) Math.pow(1.0F - t, 3.0);
     }
 
@@ -96,13 +262,17 @@ public class TacticalWarpMapScreen extends Screen {
             return;
         }
 
+        if (cachedColors != null && cachedHeights != null && lastBuiltVersion != radarDataVersion) {
+            rebuildHighResTexture();
+        }
+
         float unfold = getUnfoldProgress();
 
         // Dark translucent backdrop
         int bgAlpha = Math.round(0x55 * unfold);
         gg.fill(0, 0, this.width, this.height, (bgAlpha << 24) | 0x040A14);
 
-        mapSize = Math.min(this.width - 70, Math.min(this.height - 96, 250));
+        mapSize = Math.min(this.width - 70, Math.min(this.height - 96, 260));
         if (mapSize < 120) mapSize = 120;
         int fullCx = this.width / 2;
         int fullCy = this.height / 2 - 8;
@@ -115,7 +285,7 @@ public class TacticalWarpMapScreen extends Screen {
         mapX0 = fullX0;
         mapY0 = fullY0;
 
-        // Horizontal unfold animation bounds (starts as a sleek glowing vertical center line and widens!)
+        // Horizontal unfold animation
         int panelPad = 10;
         int fullPanelHalfW = (mapSize / 2) + panelPad;
         int curPanelHalfW = Math.max(2, Math.round(fullPanelHalfW * unfold));
@@ -124,56 +294,55 @@ public class TacticalWarpMapScreen extends Screen {
         int curPy0 = fullY0 - 24;
         int curPy1 = fullY1 + 36;
 
-        // Outer glass hologram panel
         gg.fill(curPx0, curPy0, curPx1, curPy1, 0xCC081322);
         drawBorder(gg, curPx0, curPy0, curPx1, curPy1, 0xDD6AC2FF);
 
-        // Glowing leading edges while unfolding
         if (unfold < 0.99F) {
             gg.fill(curPx0, curPy0, curPx0 + 2, curPy1, 0xFF9CD4FF);
             gg.fill(curPx1 - 2, curPy0, curPx1, curPy1, 0xFF9CD4FF);
             return;
         }
 
-        // Title bar
-        gg.drawString(this.font, "ASTRO TACTICAL MAP (3000x3000)", fullX0, fullY0 - 15, 0xFF9CD4FF, true);
-        String posLabel = String.format("POS %d, %d", mc.player.getBlockX(), mc.player.getBlockZ());
-        gg.drawString(this.font, posLabel, fullX1 - this.font.width(posLabel), fullY0 - 15, 0xCC7FC8FF, true);
+        int curSpan = getCurrentSpan();
+
+        // Title bar with live zoom span & HD indicator
+        String title = String.format("ASTRO TACTICAL MAP (%dx%d)", curSpan, curSpan);
+        gg.drawString(this.font, title, fullX0, fullY0 - 15, 0xFF9CD4FF, true);
+        String zoomLabel = isScanning ? "SCANNING..." : "HD 1024px";
+        gg.drawString(this.font, zoomLabel, fullX1 - this.font.width(zoomLabel), fullY0 - 15,
+                isScanning ? 0xFFFFD180 : 0xCC7FC8FF, true);
 
         // Map background
         gg.fill(fullX0, fullY0, fullX1, fullY1, 0xDD07121F);
 
-        // Render terrain radar (both visited & unvisited areas inside 3000x3000!)
-        if (cachedColors != null && cachedRes > 0) {
-            for (int gy = 0; gy < cachedRes; gy++) {
-                int y0 = fullY0 + Math.floorDiv(gy * mapSize, cachedRes);
-                int y1 = fullY0 + Math.floorDiv((gy + 1) * mapSize, cachedRes);
-                if (y1 <= y0) y1 = y0 + 1;
-                for (int gx = 0; gx < cachedRes; gx++) {
-                    int x0 = fullX0 + Math.floorDiv(gx * mapSize, cachedRes);
-                    int x1 = fullX0 + Math.floorDiv((gx + 1) * mapSize, cachedRes);
-                    if (x1 <= x0) x1 = x0 + 1;
-                    gg.fill(x0, y0, x1, y1, cachedColors[gy * cachedRes + gx]);
-                }
+        // Render high-resolution 1024x1024 DynamicTexture (with instant UV crop while zooming!)
+        if (mapTextureLoc != null && cachedSpan > 0) {
+            float u0 = 0.0F, v0 = 0.0F, u1 = 1.0F, v1 = 1.0F;
+            if (curSpan != cachedSpan) {
+                float ratio = (float) curSpan / (float) cachedSpan;
+                float dcx = (float) (playerCenterX - cachedCenterX) / (float) cachedSpan;
+                float dcz = (float) (playerCenterZ - cachedCenterZ) / (float) cachedSpan;
+                float half = ratio * 0.5F;
+                u0 = Mth.clamp(0.5F + dcx - half, 0.0F, 1.0F);
+                u1 = Mth.clamp(0.5F + dcx + half, 0.0F, 1.0F);
+                v0 = Mth.clamp(0.5F + dcz - half, 0.0F, 1.0F);
+                v1 = Mth.clamp(0.5F + dcz + half, 0.0F, 1.0F);
             }
+            drawTexturedQuad(gg, mapTextureLoc, fullX0, fullY0, fullX1, fullY1, u0, v0, u1, v1);
         } else {
-            gg.drawString(this.font, "SCANNING TERRAIN...", fullCx - this.font.width("SCANNING TERRAIN...") / 2, fullCy - 4, 0xAA7FC8FF, true);
+            String scanTxt = "SCANNING TERRAIN...";
+            gg.drawString(this.font, scanTxt, fullCx - this.font.width(scanTxt) / 2, fullCy - 4, 0xAA7FC8FF, true);
         }
 
-        // Subtle horizontal hologram scanlines
-        for (int sy = fullY0; sy < fullY1; sy += 6) {
-            gg.fill(fullX0, sy, fullX1, sy + 1, 0x109CD4FF);
-        }
-
-        // Radar grid & range circles
+        // Subtle radar grid & range rings
         for (int i = 1; i < 4; i++) {
             int gx = fullX0 + (mapSize * i) / 4;
             int gy = fullY0 + (mapSize * i) / 4;
-            gg.fill(gx, fullY0, gx + 1, fullY1, 0x337FC8FF);
-            gg.fill(fullX0, gy, fullX1, gy + 1, 0x337FC8FF);
+            gg.fill(gx, fullY0, gx + 1, fullY1, 0x267FC8FF);
+            gg.fill(fullX0, gy, fullX1, gy + 1, 0x267FC8FF);
         }
-        drawCircleOutline(gg, fullCx, fullCy, mapSize * 0.25F, 0x557FC8FF);
-        drawCircleOutline(gg, fullCx, fullCy, mapSize * 0.46F, 0x557FC8FF);
+        drawCircleOutline(gg, fullCx, fullCy, mapSize * 0.25F, 0x447FC8FF);
+        drawCircleOutline(gg, fullCx, fullCy, mapSize * 0.46F, 0x447FC8FF);
 
         // Map frame & compass markers
         drawBorder(gg, fullX0, fullY0, fullX1, fullY1, 0xEE7FC8FF);
@@ -186,11 +355,13 @@ public class TacticalWarpMapScreen extends Screen {
         if (hasTarget) {
             float sx = worldToScreenX(targetX);
             float sz = worldToScreenZ(targetZ);
-            drawLine(gg, fullCx, fullCy, sx, sz, 1.5F, 0xDDFF9F0A);
-            int ix = Math.round(sx);
-            int iz = Math.round(sz);
-            drawCircleOutline(gg, ix, iz, 6.0F, 0xFFFFB74D);
-            gg.fill(ix - 2, iz - 2, ix + 3, iz + 3, 0xFFFF6D00);
+            if (sx >= fullX0 && sx <= fullX1 && sz >= fullY0 && sz <= fullY1) {
+                drawLine(gg, fullCx, fullCy, sx, sz, 1.5F, 0xDDFF9F0A);
+                int ix = Math.round(sx);
+                int iz = Math.round(sz);
+                drawCircleOutline(gg, ix, iz, 6.0F, 0xFFFFB74D);
+                gg.fill(ix - 2, iz - 2, ix + 3, iz + 3, 0xFFFF6D00);
+            }
         }
 
         // Hover coordinate preview
@@ -203,7 +374,7 @@ public class TacticalWarpMapScreen extends Screen {
             gg.drawString(this.font, hoverTxt, fullX0 + 4, fullY1 - 11, 0xEECAE8FF, true);
         }
 
-        // Clearly visible player marker drawn LAST on top of everything!
+        // Player marker on top of everything
         float playerSx = worldToScreenX(mc.player.getBlockX());
         float playerSz = worldToScreenZ(mc.player.getBlockZ());
         int px = Math.round(Mth.clamp(playerSx, fullX0 + 4, fullX1 - 4));
@@ -211,19 +382,18 @@ public class TacticalWarpMapScreen extends Screen {
         float pulseR = 6.5F + (float) Math.sin(System.currentTimeMillis() / 180.0) * 1.5F;
         drawCircleOutline(gg, px, pz, pulseR, 0xFF40E0FF);
         drawPlayerArrow(gg, px, pz, mc.player.getYRot());
-        // Crisp center dot & YOU label
         gg.fill(px - 2, pz - 2, px + 3, pz + 3, 0xFFFFFFFF);
         gg.fill(px - 1, pz - 1, px + 2, pz + 2, 0xFF00E5FF);
         gg.drawString(this.font, "YOU", px - this.font.width("YOU") / 2, pz + 8, 0xFF80F0FF, true);
 
-        // Bottom info + [WARP] button (ONLY clickable action!)
+        // Bottom info + [WARP] button
         int infoY = fullY1 + 8;
         if (hasTarget) {
             double dist = Math.hypot(targetX - mc.player.getBlockX(), targetZ - mc.player.getBlockZ());
-            String info = String.format("TARGET  X:%d  Z:%d  (%.0f M)", targetX, targetZ, dist);
+            String info = String.format("TARGET X:%d Z:%d (%.0fM)", targetX, targetZ, dist);
             gg.drawString(this.font, info, fullX0, infoY + 4, 0xFFFFE0A0, true);
         } else {
-            gg.drawString(this.font, "LEFT-CLICK MAP -> PRESS WARP", fullX0, infoY + 4, 0xCC9CD4FF, true);
+            gg.drawString(this.font, "WHEEL: ZOOM  |  LEFT-CLICK -> WARP", fullX0, infoY + 4, 0xCC9CD4FF, true);
         }
 
         btnW = 68;
@@ -243,23 +413,46 @@ public class TacticalWarpMapScreen extends Screen {
     }
 
     private int screenToWorldX(double sx) {
-        float norm = (float) (sx - mapX0) / mapSize; // 0..1
-        return playerCenterX - MAP_RADIUS + Math.round(norm * MAP_SPAN_BLOCKS);
+        int span = getCurrentSpan();
+        int half = span / 2;
+        float norm = (float) (sx - mapX0) / mapSize;
+        return playerCenterX - half + Math.round(norm * span);
     }
 
     private int screenToWorldZ(double sy) {
-        float norm = (float) (sy - mapY0) / mapSize; // 0..1
-        return playerCenterZ - MAP_RADIUS + Math.round(norm * MAP_SPAN_BLOCKS);
+        int span = getCurrentSpan();
+        int half = span / 2;
+        float norm = (float) (sy - mapY0) / mapSize;
+        return playerCenterZ - half + Math.round(norm * span);
     }
 
     private float worldToScreenX(int wx) {
-        float norm = (wx - (playerCenterX - MAP_RADIUS)) / (float) MAP_SPAN_BLOCKS;
+        int span = getCurrentSpan();
+        int half = span / 2;
+        float norm = (wx - (playerCenterX - half)) / (float) span;
         return mapX0 + norm * mapSize;
     }
 
     private float worldToScreenZ(int wz) {
-        float norm = (wz - (playerCenterZ - MAP_RADIUS)) / (float) MAP_SPAN_BLOCKS;
+        int span = getCurrentSpan();
+        int half = span / 2;
+        float norm = (wz - (playerCenterZ - half)) / (float) span;
         return mapY0 + norm * mapSize;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (getUnfoldProgress() < 0.99F) return true;
+        if (delta > 0.0 && zoomIndex > 0) {
+            zoomIndex--;
+            requestRadarScan();
+            return true;
+        } else if (delta < 0.0 && zoomIndex < ZOOM_SPANS.length - 1) {
+            zoomIndex++;
+            requestRadarScan();
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, delta);
     }
 
     @Override
@@ -271,13 +464,11 @@ public class TacticalWarpMapScreen extends Screen {
             return super.mouseClicked(mouseX, mouseY, button);
         }
 
-        // Click [WARP] button
         if (hasTarget && mouseX >= btnX0 && mouseX <= btnX0 + btnW && mouseY >= btnY0 && mouseY <= btnY0 + btnH) {
             executeWarp();
             return true;
         }
 
-        // Left-Click inside map area: set target pin ONLY (no instant warp, no double-click warp!)
         if (mouseX >= mapX0 && mouseX <= mapX0 + mapSize && mouseY >= mapY0 && mouseY <= mapY0 + mapSize) {
             targetX = screenToWorldX(mouseX);
             targetZ = screenToWorldZ(mouseY);
@@ -290,7 +481,6 @@ public class TacticalWarpMapScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        // Enter key warp intentionally removed! Only M / ESC close the map.
         if (keyCode == GLFW.GLFW_KEY_M || keyCode == GLFW.GLFW_KEY_ESCAPE) {
             this.onClose();
             return true;
@@ -302,7 +492,6 @@ public class TacticalWarpMapScreen extends Screen {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || !hasTarget) return;
 
-        // Play custom loud warp sound ONLY when performing a Map Warp leap!
         if (ModSounds.WARP_CTRL_BURST.isPresent()) {
             for (int s = 0; s < 6; s++) {
                 mc.level.playLocalSound(mc.player.getX(), mc.player.getY() + 1.0, mc.player.getZ(),
@@ -314,6 +503,25 @@ public class TacticalWarpMapScreen extends Screen {
             ModNetwork.CHANNEL.sendToServer(new MapWarpPacket(targetX, targetZ));
         }
         this.onClose();
+    }
+
+    private static void drawTexturedQuad(GuiGraphics gg, ResourceLocation loc,
+                                         int x0, int y0, int x1, int y1,
+                                         float u0, float v0, float u1, float v1) {
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShader(GameRenderer::getPositionTexShader);
+        RenderSystem.setShaderTexture(0, loc);
+        Matrix4f mat = gg.pose().last().pose();
+        Tesselator tess = Tesselator.getInstance();
+        BufferBuilder buf = tess.getBuilder();
+        buf.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX);
+        buf.vertex(mat, x0, y1, 0.0F).uv(u0, v1).endVertex();
+        buf.vertex(mat, x1, y1, 0.0F).uv(u1, v1).endVertex();
+        buf.vertex(mat, x1, y0, 0.0F).uv(u1, v0).endVertex();
+        buf.vertex(mat, x0, y0, 0.0F).uv(u0, v0).endVertex();
+        tess.end();
+        RenderSystem.disableBlend();
     }
 
     private static void drawBorder(GuiGraphics gg, int x0, int y0, int x1, int y1, int color) {

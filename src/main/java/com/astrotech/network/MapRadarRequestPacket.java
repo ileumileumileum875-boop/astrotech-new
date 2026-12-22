@@ -23,12 +23,14 @@ public class MapRadarRequestPacket {
     private final int centerZ;
     private final int spanBlocks;
     private final int gridRes;
+    private final int requestId;
 
-    public MapRadarRequestPacket(int centerX, int centerZ, int spanBlocks, int gridRes) {
+    public MapRadarRequestPacket(int centerX, int centerZ, int spanBlocks, int gridRes, int requestId) {
         this.centerX = centerX;
         this.centerZ = centerZ;
         this.spanBlocks = spanBlocks;
         this.gridRes = gridRes;
+        this.requestId = requestId;
     }
 
     public static void encode(MapRadarRequestPacket msg, FriendlyByteBuf buf) {
@@ -36,10 +38,12 @@ public class MapRadarRequestPacket {
         buf.writeInt(msg.centerZ);
         buf.writeInt(msg.spanBlocks);
         buf.writeInt(msg.gridRes);
+        buf.writeInt(msg.requestId);
     }
 
     public static MapRadarRequestPacket decode(FriendlyByteBuf buf) {
         return new MapRadarRequestPacket(
+                buf.readInt(),
                 buf.readInt(),
                 buf.readInt(),
                 buf.readInt(),
@@ -53,10 +57,12 @@ public class MapRadarRequestPacket {
             if (player == null) return;
 
             ServerLevel level = player.serverLevel();
-            int res = Mth.clamp(msg.gridRes, 16, 48);
-            int span = Mth.clamp(msg.spanBlocks, 256, 3200);
+            int res = Mth.clamp(msg.gridRes, 32, 128);
+            int span = Mth.clamp(msg.spanBlocks, 200, 3000);
             int half = span / 2;
-            int[] colors = new int[res * res];
+            int total = res * res;
+            int[] rgbColors = new int[total];
+            short[] heights = new short[total];
 
             ChunkGenerator generator = level.getChunkSource().getGenerator();
             BiomeSource biomeSource = generator.getBiomeSource();
@@ -75,31 +81,31 @@ public class MapRadarRequestPacket {
                         cursor.set(wx, Math.max(level.getMinBuildHeight(), hy - 1), wz);
                         BlockState state = level.getBlockState(cursor);
                         MapColor mcCol = state.getMapColor(level, cursor);
-                        int rgb = (mcCol != null && mcCol != MapColor.NONE) ? mcCol.col : 0x26415E;
-                        float hBias = Mth.clamp((hy - seaLevel) / 110.0F, -0.30F, 0.42F);
-                        colors[idx] = tintHologramColor(rgb, hBias, 0xD4);
+                        int rgb = (mcCol != null && mcCol != MapColor.NONE) ? mcCol.col : 0x355C48;
+                        rgbColors[idx] = rgb & 0x00FFFFFF;
+                        heights[idx] = (short) Mth.clamp(hy, Short.MIN_VALUE, Short.MAX_VALUE);
                     } else {
-                        // Sample unloaded/unvisited chunk using biome & noise height (no chunk generation lag!)
                         try {
                             int qx = wx >> 2;
                             int qz = wz >> 2;
                             Holder<Biome> biomeHolder = biomeSource.getNoiseBiome(qx, seaLevel >> 2, qz, sampler);
                             Biome biome = biomeHolder.value();
-                            int baseRgb = estimateBiomeColor(biomeHolder.unwrapKey().map(k -> k.location().getPath()).orElse(""), biome);
+                            String path = biomeHolder.unwrapKey().map(k -> k.location().getPath()).orElse("");
                             int hy = generator.getBaseHeight(wx, wz, Heightmap.Types.WORLD_SURFACE_WG, level, level.getChunkSource().randomState());
                             if (hy < seaLevel) {
-                                // Underwater ocean / river tint
                                 float depth = Mth.clamp((seaLevel - hy) / 36.0F, 0.0F, 1.0F);
-                                int r = Mth.lerpInt(depth, 30, 10);
-                                int g = Mth.lerpInt(depth, 96, 42);
-                                int b = Mth.lerpInt(depth, 168, 98);
-                                colors[idx] = 0xCC000000 | (r << 16) | (g << 8) | b;
+                                int r = Mth.lerpInt(depth, 38, 12);
+                                int g = Mth.lerpInt(depth, 108, 48);
+                                int b = Mth.lerpInt(depth, 178, 108);
+                                rgbColors[idx] = (r << 16) | (g << 8) | b;
+                                heights[idx] = (short) Mth.clamp(hy, Short.MIN_VALUE, Short.MAX_VALUE);
                             } else {
-                                float hBias = Mth.clamp((hy - seaLevel) / 110.0F, -0.25F, 0.45F);
-                                colors[idx] = tintHologramColor(baseRgb, hBias, 0xC6);
+                                rgbColors[idx] = estimateBiomeColor(path, biome) & 0x00FFFFFF;
+                                heights[idx] = (short) Mth.clamp(hy, Short.MIN_VALUE, Short.MAX_VALUE);
                             }
                         } catch (Throwable ignored) {
-                            colors[idx] = 0x99122A44;
+                            rgbColors[idx] = 0x1A3350;
+                            heights[idx] = (short) seaLevel;
                         }
                     }
                 }
@@ -108,31 +114,30 @@ public class MapRadarRequestPacket {
             if (ModNetwork.CHANNEL != null) {
                 ModNetwork.CHANNEL.send(
                         PacketDistributor.PLAYER.with(() -> player),
-                        new MapRadarDataPacket(msg.centerX, msg.centerZ, span, res, colors)
+                        new MapRadarDataPacket(msg.centerX, msg.centerZ, span, res, msg.requestId, seaLevel, rgbColors, heights)
                 );
             }
         });
         ctx.get().setPacketHandled(true);
     }
 
-    private static int tintHologramColor(int rgb, float hBias, int alpha) {
-        int r = Mth.clamp((int) (((rgb >> 16) & 0xFF) * (0.60F + hBias * 0.45F) + 14), 0, 255);
-        int g = Mth.clamp((int) (((rgb >> 8) & 0xFF) * (0.76F + hBias * 0.45F) + 32), 0, 255);
-        int b = Mth.clamp((int) ((rgb & 0xFF) * (0.94F + hBias * 0.35F) + 52), 0, 255);
-        return (alpha << 24) | (r << 16) | (g << 8) | b;
-    }
-
     private static int estimateBiomeColor(String path, Biome biome) {
-        if (path.contains("ocean") || path.contains("river")) return 0x1B5E9E;
-        if (path.contains("desert") || path.contains("beach")) return 0xC2B278;
-        if (path.contains("badlands") || path.contains("mesa")) return 0xA85B38;
-        if (path.contains("snow") || path.contains("ice") || path.contains("frozen") || path.contains("peaks")) return 0xB8D8EE;
-        if (path.contains("jungle") || path.contains("bamboo")) return 0x3D7A32;
-        if (path.contains("swamp") || path.contains("mangrove")) return 0x465C3E;
-        if (path.contains("savanna")) return 0x8F8A44;
-        if (path.contains("forest") || path.contains("taiga") || path.contains("grove")) return 0x35693A;
-        if (path.contains("cherry")) return 0xB87AA0;
-        if (path.contains("mountain") || path.contains("windswept") || path.contains("stony")) return 0x6F7A84;
-        return biome.getFoliageColor() != 0 ? biome.getFoliageColor() : 0x4A7C4A;
+        if (path.contains("deep_ocean")) return 0x144B8A;
+        if (path.contains("ocean")) return 0x1F63AB;
+        if (path.contains("river")) return 0x2C7DC4;
+        if (path.contains("desert")) return 0xC8B478;
+        if (path.contains("beach")) return 0xD2C48C;
+        if (path.contains("badlands") || path.contains("mesa")) return 0xB0623E;
+        if (path.contains("snow") || path.contains("ice") || path.contains("frozen") || path.contains("peaks")) return 0xC4DEF2;
+        if (path.contains("jungle") || path.contains("bamboo")) return 0x3A7E32;
+        if (path.contains("swamp") || path.contains("mangrove")) return 0x4A6340;
+        if (path.contains("savanna")) return 0x969148;
+        if (path.contains("dark_forest")) return 0x2C542A;
+        if (path.contains("forest") || path.contains("taiga") || path.contains("grove")) return 0x3A6E3E;
+        if (path.contains("cherry")) return 0xC484AB;
+        if (path.contains("meadow") || path.contains("plains")) return 0x628E46;
+        if (path.contains("mountain") || path.contains("windswept") || path.contains("stony")) return 0x737F8A;
+        int f = biome.getFoliageColor();
+        return f != 0 ? f : 0x52824A;
     }
 }

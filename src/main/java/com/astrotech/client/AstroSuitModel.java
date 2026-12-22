@@ -29,8 +29,20 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         boolean initialized = false;
     }
 
+    private static class CoreSpinState {
+        float frontSpeed = 2.0F;
+        float frontAngle = 0.0F;
+        float backEnergySpeed = 2.2F;
+        float backEnergyAngle = 0.0F;
+        float backLinesSpeed = 3.2F;
+        float backLinesAngle = 0.0F;
+        long lastNano = 0L;
+        boolean initialized = false;
+    }
+
     private static final Map<UUID, Arm3BendState> RIGHT_ARM_STATES = new HashMap<>();
     private static final Map<UUID, Arm3BendState> LEFT_ARM_STATES = new HashMap<>();
+    private static final Map<UUID, CoreSpinState> CORE_SPIN_STATES = new HashMap<>();
 
     @Override
     public ResourceLocation getModelResource(AstroSuitItem animatable) {
@@ -94,29 +106,54 @@ public class AstroSuitModel extends GeoModel<AstroSuitItem> {
         double elapsedSec = nowNano / 1_000_000_000.0;
         float twoPi = (float) (Math.PI * 2.0);
 
+        CoreSpinState spinState = CORE_SPIN_STATES.computeIfAbsent(playerUuid, k -> new CoreSpinState());
+        float spinDt = spinState.initialized
+                ? Mth.clamp((nowNano - spinState.lastNano) / 1_000_000_000.0F, 0.001F, 0.08F)
+                : 0.016F;
+        spinState.lastNano = nowNano;
+
+        float targetFrontSpeed;
+        if (groggy) {
+            targetFrontSpeed = 0.35F;
+        } else if (accelMode) {
+            targetFrontSpeed = 4.5F + 5.5F * energyRatio;
+        } else {
+            targetFrontSpeed = 1.4F + 1.8F * energyRatio;
+        }
+        float targetBackEnergySpeed = groggy ? 0.8F : (accelMode ? 8.0F : 2.2F);
+        float targetBackLinesSpeed = groggy ? 1.0F : (accelMode ? 11.5F : 3.2F);
+
+        if (!spinState.initialized) {
+            spinState.frontSpeed = targetFrontSpeed;
+            spinState.backEnergySpeed = targetBackEnergySpeed;
+            spinState.backLinesSpeed = targetBackLinesSpeed;
+            spinState.initialized = true;
+        } else {
+            // Smooth exponential ramp-up / ramp-down of ring rotation speed
+            float accelBlend = 1.0F - (float) Math.exp(-(accelMode ? 3.2F : 2.6F) * spinDt);
+            spinState.frontSpeed = Mth.lerp(accelBlend, spinState.frontSpeed, targetFrontSpeed);
+            spinState.backEnergySpeed = Mth.lerp(accelBlend, spinState.backEnergySpeed, targetBackEnergySpeed);
+            spinState.backLinesSpeed = Mth.lerp(accelBlend, spinState.backLinesSpeed, targetBackLinesSpeed);
+        }
+
+        // Accumulate angle continuously so changing speed never causes a visual snap/jump
+        spinState.frontAngle = (spinState.frontAngle + spinState.frontSpeed * spinDt) % twoPi;
+        spinState.backEnergyAngle = (spinState.backEnergyAngle + spinState.backEnergySpeed * spinDt) % twoPi;
+        spinState.backLinesAngle = (spinState.backLinesAngle + spinState.backLinesSpeed * spinDt) % twoPi;
+
         CoreGeoBone frontCore = this.getAnimationProcessor().getBone("front_core_spinner");
         if (frontCore != null) {
-            float speed;
-            if (groggy) {
-                speed = 0.35F;
-            } else if (accelMode) {
-                speed = 4.5F + 5.5F * energyRatio;
-            } else {
-                speed = 1.4F + 1.8F * energyRatio;
-            }
-            frontCore.setRotZ((float) ((elapsedSec * speed) % twoPi));
+            frontCore.setRotZ(spinState.frontAngle);
         }
 
         CoreGeoBone backEnergy = this.getAnimationProcessor().getBone("back_orange_energy");
         if (backEnergy != null) {
-            float speed = groggy ? 0.8F : (accelMode ? 8.0F : 2.2F);
-            backEnergy.setRotZ(-(float) ((elapsedSec * speed) % twoPi));
+            backEnergy.setRotZ(-spinState.backEnergyAngle);
         }
 
         CoreGeoBone backLines = this.getAnimationProcessor().getBone("back_energy_lines");
         if (backLines != null) {
-            float speed = groggy ? 1.0F : (accelMode ? 11.5F : 3.2F);
-            backLines.setRotZ((float) ((elapsedSec * speed) % twoPi));
+            backLines.setRotZ(spinState.backLinesAngle);
         }
 
         Arm3BendState rightState = RIGHT_ARM_STATES.computeIfAbsent(playerUuid, k -> new Arm3BendState());

@@ -895,8 +895,8 @@ public class AstroFlightHandler {
         double curSpeed = data.getDouble("astrotech_cur_speed");
 
         if (!hasDirectionalInput && !autoJetPropel) {
-            if (curSpeed > 0.06) {
-                curSpeed *= 0.80;
+            if (curSpeed > 0.08) {
+                curSpeed *= 0.36;
                 Vec3 vel = player.getDeltaMovement();
                 if (vel.lengthSqr() > 1.0E-4) {
                     player.setDeltaMovement(vel.normalize().scale(curSpeed));
@@ -931,20 +931,11 @@ public class AstroFlightHandler {
             moveDir = moveDir.normalize();
 
             double targetSpeed = getTargetFlightSpeedForPlayer(player, accelMode, ctrlSprint);
-            double prevSpeed = Math.max(curSpeed, 0.0);
-            if (targetSpeed > prevSpeed) {
-                // Smooth progressive acceleration when Alt warp boost or Ctrl overdrive engages
-                double rampUpRate = accelMode ? (ctrlSprint ? 0.068 : 0.055) : 0.14;
-                double minStep = accelMode ? 0.042 : 0.032;
-                double nextSpeed = prevSpeed + Math.max((targetSpeed - prevSpeed) * rampUpRate, minStep);
-                curSpeed = Math.min(nextSpeed, targetSpeed);
+            if (accelMode && ctrlSprint && jetLaunchTicks > 0) {
+                curSpeed = targetSpeed;
             } else {
-                // Smooth aerodynamic deceleration when releasing Alt warp or Ctrl sprint
-                double rampDownRate = accelMode ? 0.085 : 0.11;
-                curSpeed = Mth.lerp(rampDownRate, prevSpeed, targetSpeed);
-                if (Math.abs(curSpeed - targetSpeed) < 0.015) {
-                    curSpeed = targetSpeed;
-                }
+                double accelRate = (accelMode || ctrlSprint) ? 0.48 : 0.55;
+                curSpeed = Mth.lerp(accelRate, Math.max(curSpeed, 0.55), targetSpeed);
             }
             data.putDouble("astrotech_cur_speed", curSpeed);
 
@@ -991,8 +982,8 @@ public class AstroFlightHandler {
         double curSpeed = data.getDouble("astrotech_cur_speed");
 
         if (!hasDirectionalInput && !autoJetPropel) {
-            if (curSpeed > 0.06) {
-                curSpeed *= 0.80;
+            if (curSpeed > 0.08) {
+                curSpeed *= 0.36;
                 Vec3 vel = vehicle.getDeltaMovement();
                 if (vel.lengthSqr() > 1.0E-4) {
                     vehicle.setDeltaMovement(vel.normalize().scale(curSpeed));

@@ -24,11 +24,11 @@ import org.lwjgl.glfw.GLFW;
 
 public class TacticalWarpMapScreen extends Screen {
 
-    // Zoom span levels in blocks (MAXIMUM is strictly 3000 blocks!)
-    private static final int[] ZOOM_SPANS = {250, 500, 900, 1500, 2200, 3000};
-    private static final int MAX_SPAN_BLOCKS = 3000;
-    private static final int RADAR_GRID_RES = 128; // 128x128 real terrain & elevation sample grid
-    private static final int TEXTURE_RES = 1024;   // 1024x1024 high-res smooth rendered map texture
+    // Zoom span levels in blocks (MAXIMUM is 1600 blocks for smooth zero-freeze performance)
+    private static final int[] ZOOM_SPANS = {200, 400, 800, 1200, 1600};
+    private static final int MAX_SPAN_BLOCKS = 1600;
+    private static final int RADAR_GRID_RES = 64;  // 64x64 terrain sample grid (4x faster server scan)
+    private static final int TEXTURE_RES = 512;    // 512x512 smooth bilinear texture (4x faster client build)
 
     // Shared latest server radar data
     private static int cachedCenterX = Integer.MIN_VALUE;
@@ -43,7 +43,7 @@ public class TacticalWarpMapScreen extends Screen {
 
     private static int nextRequestId = 1;
 
-    private int zoomIndex = ZOOM_SPANS.length - 1; // Default open at 3000x3000
+    private int zoomIndex = 3; // Default open at 1200x1200
     private int playerCenterX;
     private int playerCenterZ;
     private boolean hasTarget = false;
@@ -87,9 +87,15 @@ public class TacticalWarpMapScreen extends Screen {
             this.playerCenterX = mc.player.getBlockX();
             this.playerCenterZ = mc.player.getBlockZ();
         }
-        requestRadarScan();
+        boolean cacheValid = cachedColors != null && cachedHeights != null
+                && cachedSpan == getCurrentSpan()
+                && Math.abs(playerCenterX - cachedCenterX) < 32
+                && Math.abs(playerCenterZ - cachedCenterZ) < 32;
         if (cachedColors != null && cachedHeights != null) {
             rebuildHighResTexture();
+        }
+        if (!cacheValid) {
+            requestRadarScan();
         }
     }
 
@@ -308,7 +314,7 @@ public class TacticalWarpMapScreen extends Screen {
         // Title bar with live zoom span & HD indicator
         String title = String.format("ASTRO TACTICAL MAP (%dx%d)", curSpan, curSpan);
         gg.drawString(this.font, title, fullX0, fullY0 - 15, 0xFF9CD4FF, true);
-        String zoomLabel = isScanning ? "SCANNING..." : "HD 1024px";
+        String zoomLabel = isScanning ? "SCANNING..." : "HD 512px";
         gg.drawString(this.font, zoomLabel, fullX1 - this.font.width(zoomLabel), fullY0 - 15,
                 isScanning ? 0xFFFFD180 : 0xCC7FC8FF, true);
 

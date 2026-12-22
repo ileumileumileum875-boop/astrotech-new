@@ -189,6 +189,10 @@ public class TacticalWarpMapScreen extends Screen {
                 g = g * (0.92F + hBias * 0.25F) + 16.0F;
                 b = b * (1.00F + hBias * 0.20F) + 28.0F;
 
+                int ri = Mth.clamp(Math.round(r), 0, 255);
+                int gi = Mth.clamp(Math.round(g), 0, 255);
+                int bi = Mth.clamp(Math.round(b), 0, 255);
+
                 // NativeImage uses ABGR format
                 int abgr = (0xE8 << 24) | (bi << 16) | (gi << 8) | ri;
                 img.setPixelRGBA(px, py, abgr);

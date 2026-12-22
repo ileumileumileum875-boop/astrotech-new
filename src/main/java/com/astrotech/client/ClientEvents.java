@@ -76,6 +76,7 @@ public class ClientEvents {
         // Detainer Mechanical Claw States
         private static boolean clawAimMode = false; // Master ON/OFF switch toggled by R key
         private static boolean prevRPressed = false;
+        private static boolean prevMPressed = false;
         private static int leftHoldTicks = 0;
         private static int clawChargeTicks = 0;
         private static boolean clawFiringActive = false;
@@ -431,6 +432,13 @@ public class ClientEvents {
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_CONTROL)
                                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_CONTROL);
                 rCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_R);
+                boolean mCurrentlyDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_M);
+                boolean mJustPressed = mCurrentlyDown && !prevMPressed;
+                prevMPressed = mCurrentlyDown;
+                if (mJustPressed) {
+                    mc.setScreen(new TacticalWarpMapScreen());
+                    return;
+                }
                 leftMouseDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
                 rightMouseDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_RIGHT) == GLFW.GLFW_PRESS;
 

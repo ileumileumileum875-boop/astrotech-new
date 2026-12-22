@@ -631,6 +631,37 @@ public class AstroFlightHandler {
 
         boolean wearing = isWearingSuit(player);
         if (wearing) {
+            // Hyperspace Map Warp dash: drive velocity smoothly into destination and brake with shockwave
+            int hsTicks = player.getPersistentData().getInt("astrotech_hyperspace_ticks");
+            if (hsTicks > 0) {
+                hsTicks--;
+                player.getPersistentData().putInt("astrotech_hyperspace_ticks", hsTicks);
+                player.fallDistance = 0.0F;
+                if (hsTicks > 0) {
+                    Vec3 hsVel = new Vec3(
+                            player.getPersistentData().getDouble("astrotech_hs_vx"),
+                            player.getPersistentData().getDouble("astrotech_hs_vy"),
+                            player.getPersistentData().getDouble("astrotech_hs_vz")
+                    );
+                    player.setDeltaMovement(hsVel);
+                    player.hurtMarked = true;
+                } else {
+                    player.setDeltaMovement(Vec3.ZERO);
+                    player.hurtMarked = true;
+                    if (!player.level().isClientSide && player.level() instanceof ServerLevel sl && player instanceof ServerPlayer sp) {
+                        Vec3 arr = sp.position().add(0.0, 1.0, 0.0);
+                        ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent() ? ModParticles.ASTRO_SPARK.get() : ParticleTypes.FLAME;
+                        sl.sendParticles(spark, arr.x, arr.y, arr.z, 28, 0.65, 0.65, 0.65, 0.25);
+                        if (ModNetwork.CHANNEL != null) {
+                            ModNetwork.CHANNEL.send(
+                                    PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> sp),
+                                    new WarpShockwavePacket(arr.x, arr.y, arr.z, 6.5F, 14, true)
+                            );
+                        }
+                    }
+                }
+                return;
+            }
             if (!player.getAbilities().mayfly) {
                 player.getAbilities().mayfly = true;
                 if (!player.level().isClientSide) {

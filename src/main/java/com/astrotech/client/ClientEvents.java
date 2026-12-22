@@ -690,14 +690,6 @@ public class ClientEvents {
                 }
             }
 
-            // Play custom warp sound VERY loudly whenever Ctrl is pressed while Alt (accelMode) is active
-            if (accelMode && ctrlJustPressed && clientOverheatTicks == 0 && ModSounds.WARP_CTRL_BURST.isPresent()) {
-                for (int s = 0; s < 6; s++) {
-                    level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
-                            ModSounds.WARP_CTRL_BURST.get(), SoundSource.MASTER, 4.0F, 1.0F, false);
-                }
-            }
-
             prevAltPressed = altCurrentlyDown;
             prevCtrlPressed = ctrlCurrentlyDown;
 
@@ -753,6 +745,12 @@ public class ClientEvents {
             try {
                 Vec3 dir = launchDir.lengthSqr() > 1.0E-4 ? launchDir.normalize() : player.getLookAngle().normalize();
 
+                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                        SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 1.0F, 1.25F, false);
+                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                        SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 0.80F, 1.60F, false);
+                level.playLocalSound(player.getX(), player.getY() + 1.0, player.getZ(),
+                        SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 0.75F, 0.80F, false);
 
                 Vec3 ringCenter = new Vec3(player.getX(), player.getY() + 1.05, player.getZ()).add(dir.scale(0.55));
                 WarpShockwaveRenderer.spawnDirectionalWakeRing(ringCenter, dir, 6.8F, 18);

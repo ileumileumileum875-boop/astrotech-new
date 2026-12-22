@@ -46,12 +46,19 @@ public class MapWarpPacket {
             int tx = Mth.clamp(msg.targetX, Mth.floor(border.getMinX()) + 4, Mth.floor(border.getMaxX()) - 4);
             int tz = Mth.clamp(msg.targetZ, Mth.floor(border.getMinZ()) + 4, Mth.floor(border.getMaxZ()) - 4);
 
+            // Calculate approach direction from departure to target
+            double dx = (tx + 0.5) - player.getX();
+            double dz = (tz + 0.5) - player.getZ();
+            double dist = Math.hypot(dx, dz);
+            double dirX = dist > 1.0 ? dx / dist : -Mth.sin(player.getYRot() * Mth.DEG_TO_RAD);
+            double dirZ = dist > 1.0 ? dz / dist : Mth.cos(player.getYRot() * Mth.DEG_TO_RAD);
+
             // Departure shockwave & particles
             Vec3 oldPos = player.position().add(0.0, 1.0, 0.0);
             ParticleOptions spark = ModParticles.ASTRO_SPARK.isPresent()
                     ? ModParticles.ASTRO_SPARK.get()
                     : ParticleTypes.FLAME;
-            level.sendParticles(spark, oldPos.x, oldPos.y, oldPos.z, 24, 0.55, 0.55, 0.55, 0.25);
+            level.sendParticles(spark, oldPos.x, oldPos.y, oldPos.z, 26, 0.6, 0.6, 0.6, 0.28);
             if (ModNetwork.CHANNEL != null) {
                 ModNetwork.CHANNEL.send(
                         PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
@@ -59,27 +66,46 @@ public class MapWarpPacket {
                 );
             }
 
-            // Ensure target chunk is loaded to get safe surface Y height
+            // Ensure target chunk is loaded for safe surface Y calculation
             level.getChunk(tx >> 4, tz >> 4);
             int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, tx, tz);
-            int safeY = Math.max(surfaceY + 24, level.getMinBuildHeight() + 80);
+            int safeY = Math.max(surfaceY + 22, level.getMinBuildHeight() + 80);
             safeY = Math.min(safeY, level.getMaxBuildHeight() - 8);
 
+            // Hyperspace staging point: spawn ~40 blocks behind the target along the approach line
+            // and rocket rapidly into the chosen coordinates so it feels like a real hyperspace leap!
+            double approachDist = Math.min(40.0, Math.max(12.0, dist * 0.45));
+            double stageX = (tx + 0.5) - dirX * approachDist;
+            double stageZ = (tz + 0.5) - dirZ * approachDist;
+            stageX = Mth.clamp(stageX, border.getMinX() + 4.0, border.getMaxX() - 4.0);
+            stageZ = Mth.clamp(stageZ, border.getMinZ() + 4.0, border.getMaxZ() - 4.0);
+
+            float targetYaw = (float) (Math.atan2(-dirX, dirZ) * Mth.RAD_TO_DEG);
             player.fallDistance = 0.0F;
-            player.setDeltaMovement(Vec3.ZERO);
-            player.teleportTo(level, tx + 0.5, safeY, tz + 0.5, player.getYRot(), player.getXRot());
+            player.teleportTo(level, stageX, safeY + 2.0, stageZ, targetYaw, 6.0F);
             player.getAbilities().mayfly = true;
             player.getAbilities().flying = true;
             player.onUpdateAbilities();
+
+            // 8-tick hyperspace dash velocity straight to target
+            double dashSpeed = approachDist / 8.0;
+            Vec3 dashVel = new Vec3(dirX * dashSpeed, -0.25, dirZ * dashSpeed);
+            player.setDeltaMovement(dashVel);
             player.hurtMarked = true;
 
-            // Arrival shockwave & particles
-            Vec3 newPos = new Vec3(tx + 0.5, safeY + 1.0, tz + 0.5);
-            level.sendParticles(spark, newPos.x, newPos.y, newPos.z, 32, 0.75, 0.75, 0.75, 0.30);
+            var pData = player.getPersistentData();
+            pData.putInt("astrotech_hyperspace_ticks", 8);
+            pData.putDouble("astrotech_hs_vx", dashVel.x);
+            pData.putDouble("astrotech_hs_vy", dashVel.y);
+            pData.putDouble("astrotech_hs_vz", dashVel.z);
+
+            // Staging shockwave ring & particles
+            Vec3 stagePos = new Vec3(stageX, safeY + 3.0, stageZ);
+            level.sendParticles(spark, stagePos.x, stagePos.y, stagePos.z, 34, 0.85, 0.85, 0.85, 0.35);
             if (ModNetwork.CHANNEL != null) {
                 ModNetwork.CHANNEL.send(
                         PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player),
-                        new WarpShockwavePacket(newPos.x, newPos.y, newPos.z, 7.2F, 16, true)
+                        new WarpShockwavePacket(stagePos.x, stagePos.y, stagePos.z, 8.2F, 18, true)
                 );
             }
         });

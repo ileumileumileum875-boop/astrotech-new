@@ -34,5 +34,9 @@ public class ModNetwork {
                 EmergencyPurgePacket::encode, EmergencyPurgePacket::decode, EmergencyPurgePacket::handle);
         CHANNEL.registerMessage(id++, MapWarpPacket.class,
                 MapWarpPacket::encode, MapWarpPacket::decode, MapWarpPacket::handle);
+        CHANNEL.registerMessage(id++, MapRadarRequestPacket.class,
+                MapRadarRequestPacket::encode, MapRadarRequestPacket::decode, MapRadarRequestPacket::handle);
+        CHANNEL.registerMessage(id++, MapRadarDataPacket.class,
+                MapRadarDataPacket::encode, MapRadarDataPacket::decode, MapRadarDataPacket::handle);
     }
 }

@@ -57,8 +57,8 @@ public class MapRadarRequestPacket {
             if (player == null) return;
 
             ServerLevel level = player.serverLevel();
-            int res = Mth.clamp(msg.gridRes, 16, 64);
-            int span = Mth.clamp(msg.spanBlocks, 200, 1600);
+            int res = Mth.clamp(msg.gridRes, 12, 32);
+            int span = Mth.clamp(msg.spanBlocks, 200, 2000);
             int half = span / 2;
             int total = res * res;
             int[] rgbColors = new int[total];

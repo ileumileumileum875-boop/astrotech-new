@@ -24,11 +24,11 @@ import org.lwjgl.glfw.GLFW;
 
 public class TacticalWarpMapScreen extends Screen {
 
-    // Zoom span levels in blocks (MAXIMUM is 1600 blocks for smooth zero-freeze performance)
-    private static final int[] ZOOM_SPANS = {200, 400, 800, 1200, 1600};
-    private static final int MAX_SPAN_BLOCKS = 1600;
-    private static final int RADAR_GRID_RES = 64;  // 64x64 terrain sample grid (4x faster server scan)
-    private static final int TEXTURE_RES = 512;    // 512x512 smooth bilinear texture (4x faster client build)
+    // Zoom span levels in blocks (MAXIMUM is 2000 blocks)
+    private static final int[] ZOOM_SPANS = {250, 500, 1000, 1500, 2000};
+    private static final int MAX_SPAN_BLOCKS = 2000;
+    private static final int RADAR_GRID_RES = 24;  // 24x24 ultra-fast scan (576 samples only, instant response)
+    private static final int TEXTURE_RES = 128;    // 128x128 lightweight texture (16x faster than 512px)
 
     // Shared latest server radar data
     private static int cachedCenterX = Integer.MIN_VALUE;
@@ -43,7 +43,7 @@ public class TacticalWarpMapScreen extends Screen {
 
     private static int nextRequestId = 1;
 
-    private int zoomIndex = 3; // Default open at 1200x1200
+    private int zoomIndex = ZOOM_SPANS.length - 1; // Default open at 2000x2000
     private int playerCenterX;
     private int playerCenterZ;
     private boolean hasTarget = false;
@@ -183,43 +183,12 @@ public class TacticalWarpMapScreen extends Screen {
                 float g = g0 + (g1 - g0) * ty;
                 float b = b0 + (b1 - b0) * ty;
 
-                // Directional NW hillshade relief lighting from smooth height gradient
-                float dhdx = (h10 - h00) * (1.0F - ty) + (h11 - h01) * ty;
-                float dhdz = (h01 - h00) * (1.0F - tx) + (h11 - h10) * tx;
-                float shade = Mth.clamp(1.0F + (-dhdx * 0.78F - dhdz * 0.62F) * shadeScale, 0.58F, 1.38F);
+                // Ultra-lightweight tint (just enough to clearly distinguish land vs water & biomes)
+                float hBias = Mth.clamp((h - sea) / 140.0F, -0.22F, 0.25F);
+                r = r * (0.85F + hBias * 0.30F) + 8.0F;
+                g = g * (0.92F + hBias * 0.25F) + 16.0F;
+                b = b * (1.00F + hBias * 0.20F) + 28.0F;
 
-                // Subtle hologram blue-glass tint while keeping natural map colors clear
-                float hBias = Mth.clamp((h - sea) / 130.0F, -0.22F, 0.30F);
-                r = r * shade * (0.86F + hBias * 0.25F) + 6.0F;
-                g = g * shade * (0.94F + hBias * 0.20F) + 14.0F;
-                b = b * shade * (1.02F + hBias * 0.15F) + 26.0F;
-
-                // Crisp topographic contour lines on land
-                if (h >= sea) {
-                    float mod = h % contourStep;
-                    if (mod < 0.0F) mod += contourStep;
-                    if (mod < 0.55F || mod > contourStep - 0.55F) {
-                        r *= 0.78F;
-                        g *= 0.85F;
-                        b = Math.min(255.0F, b * 0.92F + 14.0F);
-                    }
-                    // Shoreline highlight right at sea level
-                    if (h < sea + 1.4F) {
-                        r += 18.0F;
-                        g += 42.0F;
-                        b += 62.0F;
-                    }
-                } else {
-                    // Subtle bathymetry depth shading under water
-                    float depth = Mth.clamp((sea - h) / 38.0F, 0.0F, 1.0F);
-                    r *= (1.0F - depth * 0.35F);
-                    g *= (1.0F - depth * 0.25F);
-                    b *= (1.0F - depth * 0.12F);
-                }
-
-                int ri = Mth.clamp(Math.round(r), 0, 255);
-                int gi = Mth.clamp(Math.round(g), 0, 255);
-                int bi = Mth.clamp(Math.round(b), 0, 255);
                 // NativeImage uses ABGR format
                 int abgr = (0xE8 << 24) | (bi << 16) | (gi << 8) | ri;
                 img.setPixelRGBA(px, py, abgr);
@@ -314,7 +283,7 @@ public class TacticalWarpMapScreen extends Screen {
         // Title bar with live zoom span & HD indicator
         String title = String.format("ASTRO TACTICAL MAP (%dx%d)", curSpan, curSpan);
         gg.drawString(this.font, title, fullX0, fullY0 - 15, 0xFF9CD4FF, true);
-        String zoomLabel = isScanning ? "SCANNING..." : "HD 512px";
+        String zoomLabel = isScanning ? "SCANNING..." : "FAST 24x24";
         gg.drawString(this.font, zoomLabel, fullX1 - this.font.width(zoomLabel), fullY0 - 15,
                 isScanning ? 0xFFFFD180 : 0xCC7FC8FF, true);
 
@@ -378,6 +347,38 @@ public class TacticalWarpMapScreen extends Screen {
             gg.fill(mouseX, mouseY - 5, mouseX + 1, mouseY + 6, 0x77FFFFFF);
             String hoverTxt = String.format("X:%d  Z:%d", hx, hz);
             gg.drawString(this.font, hoverTxt, fullX0 + 4, fullY1 - 11, 0xEECAE8FF, true);
+        }
+
+        // (0, 0) Origin marker: show directly if inside map, or draw an edge arrow pointing to it if outside!
+        float originSx = worldToScreenX(0);
+        float originSz = worldToScreenZ(0);
+        boolean originVisible = originSx >= fullX0 + 6 && originSx <= fullX1 - 6
+                && originSz >= fullY0 + 6 && originSz <= fullY1 - 6;
+        if (originVisible) {
+            int ox = Math.round(originSx);
+            int oz = Math.round(originSz);
+            drawCircleOutline(gg, ox, oz, 5.0F, 0xFF76FF03);
+            gg.fill(ox - 4, oz, ox + 5, oz + 1, 0xFF76FF03);
+            gg.fill(ox, oz - 4, ox + 1, oz + 5, 0xFF76FF03);
+            String oLbl = "0,0";
+            gg.drawString(this.font, oLbl, ox - this.font.width(oLbl) / 2, oz - 13, 0xFFB2FF59, true);
+        } else {
+            float dx = originSx - fullCx;
+            float dy = originSz - fullCy;
+            float maxHalf = (mapSize * 0.5F) - 9.0F;
+            float scale = Math.min(
+                    Math.abs(dx) > 1.0E-4F ? maxHalf / Math.abs(dx) : Float.MAX_VALUE,
+                    Math.abs(dy) > 1.0E-4F ? maxHalf / Math.abs(dy) : Float.MAX_VALUE
+            );
+            float ex = fullCx + dx * scale;
+            float ey = fullCy + dy * scale;
+            float ang = (float) Math.atan2(dy, dx);
+            drawEdgeArrow(gg, ex, ey, ang, 0xFF76FF03);
+            String oLbl = "0,0";
+            int lw = this.font.width(oLbl);
+            int tx = Mth.clamp(Math.round(ex - Math.cos(ang) * 14.0F) - lw / 2, fullX0 + 3, fullX1 - lw - 3);
+            int ty = Mth.clamp(Math.round(ey - Math.sin(ang) * 14.0F) - 4, fullY0 + 3, fullY1 - 11);
+            gg.drawString(this.font, oLbl, tx, ty, 0xFFB2FF59, true);
         }
 
         // Player marker on top of everything
@@ -527,6 +528,40 @@ public class TacticalWarpMapScreen extends Screen {
         buf.vertex(mat, x1, y0, 0.0F).uv(u1, v0).endVertex();
         buf.vertex(mat, x0, y0, 0.0F).uv(u0, v0).endVertex();
         tess.end();
+        RenderSystem.disableBlend();
+    }
+
+    private static void drawEdgeArrow(GuiGraphics gg, float cx, float cy, float angleRad, int argb) {
+        float a = ((argb >> 24) & 0xFF) / 255.0F;
+        float r = ((argb >> 16) & 0xFF) / 255.0F;
+        float g = ((argb >> 8) & 0xFF) / 255.0F;
+        float b = (argb & 0xFF) / 255.0F;
+
+        float fx = Mth.cos(angleRad);
+        float fy = Mth.sin(angleRad);
+        float rx = -fy;
+        float ry = fx;
+
+        float tipX = cx + fx * 6.5F;
+        float tipY = cy + fy * 6.5F;
+        float leftX = cx - fx * 4.5F - rx * 4.5F;
+        float leftY = cy - fy * 4.5F - ry * 4.5F;
+        float rightX = cx - fx * 4.5F + rx * 4.5F;
+        float rightY = cy - fy * 4.5F + ry * 4.5F;
+
+        Matrix4f mat = gg.pose().last().pose();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableCull();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+        Tesselator tess = Tesselator.getInstance();
+        BufferBuilder buf = tess.getBuilder();
+        buf.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
+        buf.vertex(mat, tipX, tipY, 0.0F).color(r, g, b, a).endVertex();
+        buf.vertex(mat, leftX, leftY, 0.0F).color(r, g, b, a * 0.9F).endVertex();
+        buf.vertex(mat, rightX, rightY, 0.0F).color(r, g, b, a * 0.9F).endVertex();
+        tess.end();
+        RenderSystem.enableCull();
         RenderSystem.disableBlend();
     }
 
